@@ -12,6 +12,10 @@ HBA1C_CODE = "4548-4"  # LOINC: HbA1c, average blood sugar over about three mont
 GLOBULIN_CODE = "10834-0"
 TOTAL_PROTEIN_CODE = "2885-2"
 
+# SNOMED: an electrocardiogram, a test of the heart. Its report is free text, so it is
+# always rejected. It is reviewed as a record that is not HbA1c.
+ECG_CODE = "29303009"
+
 # The ingredients of each RxNorm code. All codes were compared with RxNorm, the public
 # drug list of the US National Library of Medicine, on 28 December 2026.
 # The salt is left out, unless the salt is the drug, as in sodium chloride.

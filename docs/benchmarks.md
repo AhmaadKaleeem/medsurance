@@ -2,11 +2,71 @@
 
 ## In plain words
 
-This page records how long Medsurance takes and how much memory it uses. Loading, checking, protecting and publishing exist today, so only they have results. The numbers come from one laptop and a few runs. They show the size of the cost, not a guaranteed speed.
+This page records how long Medsurance takes and how much memory it uses. Loading, checking, protecting, publishing and answering have results. The numbers come from one laptop and a few runs. They show the size of the cost, not a guaranteed speed.
+
+## Stage 4: answer a question
+
+Measured on 28 December 2026 on the published dataset. This is a first look, not the full benchmark of Stage 5. One client sent one request at a time to the real `serve` command.
+
+| Query | First request | Median of the next 20 | Slowest of the next 20 |
+|---|---:|---:|---:|
+| Official preset | 87 ms | 120 ms | 137 ms |
+| The same question as a general query | 121 ms | 113 ms | 129 ms |
+| Diagnosis only | 68 ms | 64 ms | 84 ms |
+| Medication only | 66 ms | 65 ms | 84 ms |
+| Lab only, HbA1c above 5.7% | 94 ms | 107 ms | 179 ms |
+| Unknown diagnosis, hidden count | 74 ms | 75 ms | 278 ms |
+
+- The time includes HTTP, the lock, opening the database and the query. The SQL alone was not measured.
+- The query command took 0.95 s once, with the start of Python.
+- The highest memory use of the server process was 178 MB.
+- The dataset files had the same SHA-256 before and after all queries.
+- No index was added.
+
+### After the dataset ID and data quality were added
+
+Measured on 28 December 2026 with the same data in a new dataset. Three requests came first and are not in the table. The laptop did other work at times, so the two tables do not show a small change in speed.
+
+| Query | Requests | Mean | Median | p95 | Slowest |
+|---|---:|---:|---:|---:|---:|
+| Official preset | 30 | 114 ms | 94 ms | 170 ms | 210 ms |
+| Diagnosis only | 30 | 70 ms | 64 ms | 115 ms | 116 ms |
+| Medication only | 30 | 56 ms | 55 ms | 72 ms | 73 ms |
+| Lab only, HbA1c above 5.7% | 30 | 126 ms | 119 ms | 190 ms | 214 ms |
+
+### The wider review rule changed no result on this data
+
+Rule version 3.1 also flags damaged and unreviewed codes. The supplied data was loaded again on 28 December 2026 and compared with version 3.0.
+
+| Result | Version 3.0 | Version 3.1 |
+|---|---:|---:|
+| Accepted rows | 1,847,174 | 1,847,174 |
+| Rejected rows | 42,609 | 42,609 |
+| Records to review | 0 | 0 |
+| Data quality | `NO_REVIEW_FLAGS` | `NO_REVIEW_FLAGS` |
+
+The four cohort counts of the comparison were also equal. One load took 52.7 seconds, with tests running at the same time, so this is not a speed result.
+
+A body of 200 MB was sent to the server with and without a length. Both got 413. The peak memory of the server went from 76 MB to 78 MB.
+
+### Busy readers and publication
+
+A small made-up dataset was published while other programs asked questions without a pause. Each line is one run.
+
+| Readers | Time to publish |
+|---:|---:|
+| 0 | 0.7 s |
+| 4 | 1.3 s |
+| 12 | 9.8 s |
+| 14, on a larger made-up dataset | 11.1 s |
+
+- All requests got status 200. No publication failed.
+- A publisher waits for up to 30 seconds. With more or slower readers it could fail, and the old dataset would stay active. This was not seen and not ruled out.
+- The connection limit is set to 16. With Uvicorn 0.58.0, 14 idle connections and one request gave 200. 15 idle connections and one request gave 503.
 
 ## Stage 3: protect and publish
 
-Measured on 28 December 2026. This is the current result. It covers the full command, from the source files to the active dataset. Date shift was off.
+Measured on 28 December 2026. This is the current result for loading. It covers the full command, from the source files to the active dataset. Date shift was off.
 
 | Measure | Run 1 | Run 2 | Run 3 | Median |
 |---|---:|---:|---:|---:|

@@ -212,7 +212,7 @@ def test_audit_locates_each_removed_record_without_values(
             "locator": number,
             "row_status": row_status,
             "reason_codes": reasons,
-            "rule_version": "3.0",
+            "rule_version": "3.1",
         }
         for number, row_status, reasons in [
             (2, "REJECTED", ["MISSING_ID", "INVALID_DATE"]),
@@ -444,8 +444,9 @@ def test_lab_result_gets_one_number_type_and_unit(
         """
     ).fetchall()
     assert rows == [row[3] for row in expected if row[3]]
-    # Every rejected HbA1c result can change the answer to the main question.
-    assert outcome.needs_review == 12
+    # Each rejected HbA1c result can change the answer to the main question. The one
+    # record with an unknown code can too, because it could be HbA1c.
+    assert outcome.needs_review == 12 + 1
 
 
 def test_numbers_next_to_the_threshold_compare_exactly(
@@ -674,3 +675,55 @@ def test_rejected_record_without_a_code_needs_review(
     write_table(source, table, [{"CODE": "", "DESCRIPTION": ""}])
 
     assert load_and_validate(connection, source)[table].needs_review == 1
+
+
+@pytest.mark.parametrize(
+    ("table", "row", "needs_review"),
+    [
+        # A damaged diagnosis code could be the diabetes code. It is never corrected.
+        ("conditions", {"CODE": "44054006.0"}, 1),
+        ("conditions", {"CODE": "4.4054006E7"}, 1),
+        ("conditions", {"CODE": "SCT44054006"}, 1),
+        ("conditions", {"CODE": "4405400\u0666"}, 1),  # The last digit is Arabic.
+        ("conditions", {"CODE": "44054006", "START": "never"}, 1),
+        # A whole code of another disease is known, also if no list here has it.
+        ("conditions", {"CODE": "38341003", "START": "never"}, 0),
+        ("conditions", {"CODE": "999999999999999999", "PATIENT": "ghost"}, 0),
+        # A lab code that nobody reviewed could be HbA1c.
+        ("observations", {"CODE": "LOINC 4548-4"}, 1),
+        ("observations", {"CODE": "45484"}, 1),
+        ("observations", {"CODE": "17856-6"}, 1),  # HbA1c by another method.
+        ("observations", {"CODE": "4548-4.", "TYPE": "text"}, 1),
+        ("observations", {"CODE": "4548-4", "UNITS": "mmol/mol"}, 1),
+        # These codes are reviewed, and they are not HbA1c.
+        ("observations", {"CODE": "1742-6", "UNITS": "[iU]/L"}, 0),
+        ("observations", {"CODE": "72166-2", "VALUE": "Fakename", "TYPE": "text"}, 0),
+        ("observations", {"CODE": "72166-2", "VALUE": "1"}, 0),
+        ("observations", {"CODE": "29303009", "VALUE": "Fake", "TYPE": "text"}, 0),
+    ],
+)
+def test_uncertain_code_needs_a_review(
+    connection: duckdb.DuckDBPyConnection,
+    source: Path,
+    table: str,
+    row: dict[str, str],
+    needs_review: int,
+) -> None:
+    """A rejected record is flagged unless its code shows that it is unrelated."""
+    write_table(source, table, [row])
+
+    outcome = load_and_validate(connection, source)[table]
+
+    assert (outcome.accepted, outcome.rejected) == (0, 1)
+    assert outcome.needs_review == needs_review
+
+
+def test_unlisted_diagnosis_is_accepted(
+    connection: duckdb.DuckDBPyConnection, source: Path
+) -> None:
+    """There is no list of diagnoses, so a whole code is enough."""
+    write_table(source, "conditions", [{"CODE": "999999999999999999"}])
+
+    outcome = load_and_validate(connection, source)["conditions"]
+
+    assert (outcome.accepted, outcome.needs_review) == (1, 0)

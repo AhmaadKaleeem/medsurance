@@ -123,6 +123,8 @@ Ahmad approved these rules after a review of the first version. The tables and c
 - **Suspected label:** reject globulin (`10834-0`) in `g/L` with `SUSPECTED_UNIT_MISMATCH`. The two units convert, but the source label cannot be verified.
 - **Impossible value:** reject HbA1c (`4548-4`) at or below 0 or above 100 with `IMPLAUSIBLE_VALUE`. Reject total protein (`2885-2`) above 20 g/dL with the same reason. The 20 is a quality limit for this dataset, not a medical limit. Never divide such a value by ten.
 - **Review:** the run counts each rejected row that could change the cohort. A rejected drug without a sure name counts, because it could be metformin. It does not count if its whole text is reviewed as another drug.
+- **Uncertain codes (rule version 3.1):** unknown must not look clean. A rejected diagnosis counts if its code is the diabetes code, is missing, or is not 1 to 18 digits. A rejected lab record counts if its code is HbA1c, is missing, or is in no reviewed list. A damaged code is never corrected.
+- **Known unrelated records do not count:** a whole code of another disease, another reviewed lab test, or an electrocardiogram report (`29303009`). A diagnosis is never rejected only because no list has its code.
 - **Years:** there is no earliest birth year and no limit at today's date. Both need a reason and Ahmad's approval first.
 
 ## ADR-05 — Privacy architecture (approved: Option B, balanced privacy)
@@ -142,6 +144,17 @@ Use small reviewed parameterized DuckDB SQL templates/CTEs with EXISTS or distin
 Owner-approved performance principle: build and measure first. Benchmark end-to-end HTTP latency (mean, median, p95, cold/warm runs) and SQL execution separately on representative cohorts; record ingestion time and database size. Use EXPLAIN ANALYZE to identify the actual bottleneck. DuckDB has automatic zonemaps; add discretionary ART indexes only for proven selective lookup benefits, test data ordering or query improvements for scans/aggregations, and compare before/after on the same dataset. Preserve required integrity constraints regardless of performance. No performance claim before measurement.
 
 Owner raised browser-originated SQL injection risk: treat browser/CLI/HTTP client inputs as untrusted. Bind values with parameters, select operators/SQL structure solely from fixed server-side allowlists, reject unexpected fields and empty/invalid filters, do not echo raw input or database errors. Read-only access is defense in depth, not protection against unauthorized reads; expose only aggregate service results. Test direct HTTP requests that bypass browser validation and ensure query semantics and snapshot remain unchanged. No public SQL endpoint.
+
+### ADR-06 refinement: each answer names its dataset (28 December 2026)
+
+Ahmad approved this after a review of Stage 4. The architecture does not change.
+
+- **Dataset ID:** each answer has the `snapshot_id` of its dataset. This is the random name that publication already uses.
+- **Data quality:** each answer has `REVIEW_REQUIRED` or `NO_REVIEW_FLAGS`. The state is one value for the whole dataset, never a number of records. It uses the review rule of ADR-04, so it is about the official question.
+- **One read:** the ID, the state and the count come from one locked connection.
+- **Older datasets:** a dataset without the state gives `REVIEW_REQUIRED`. Unknown must not look clean. It is not migrated.
+- **Strict input:** a repeated JSON field is refused.
+- **Repeated queries:** the risk stays. `docs/technical-design.md`, section 6, shows it with an example. No login, query limit or added noise is built.
 
 ## ADR-07 — Testing, benchmarking and correctness verification (approved)
 

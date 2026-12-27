@@ -10,7 +10,7 @@ A second, separate program will also work out the main answer. If the two progra
 
 ## Document status
 
-Automated tests exist for ING-01 to ING-17, P-01, P-02, P-08, P-09, S-01, S-02 and A-01 to A-05. P-03 is tested for the published file, the audits and the command output, but not for the API. The run reports a rejected metformin row (ING-12e), but the verification part of that case does not exist yet. All other cases are planned, not executed. Use pytest, tmp_path, FastAPI TestClient/httpx, standard-library reference. Generate small local fixtures from organizer data; do not commit source or derived patient data, only fixture generator code and assertions. Never use real patient data.
+Automated tests exist for ING-01 to ING-17, Q-01 to Q-27, P-01, P-02, P-04 to P-06h, P-08 to P-11, S-01, S-02 and A-01 to A-05. P-03 is tested for the published file, the audits and the command output. For the API, only the errors and the list of endpoints are tested. The run reports a rejected metformin row (ING-12e), but the verification part of that case does not exist yet. All other cases are planned, not executed. Use pytest, tmp_path, FastAPI TestClient/httpx, standard-library reference. Generate small local fixtures from organizer data; do not commit source or derived patient data, only fixture generator code and assertions. Never use real patient data.
 
 | ID | Input / condition | Expected assertion |
 |---|---|---|
@@ -61,12 +61,37 @@ Automated tests exist for ING-01 to ING-17, P-01, P-02, P-08, P-09, S-01, S-02 a
 | Q-11 | Invalid operator, unit, precision, empty/mismatched filters | Safe 422 with no raw input echo |
 | Q-12 | No published dataset | Safe 503 |
 | Q-13 | API and CLI official preset | Same shared release semantics |
+| Q-14 | Lab test between two adult metformin starts | Eligible, because the first start counts |
+| Q-15 | JSON number `6.09999999999999999999` against 6.1 | Exact comparison; the API never rounds |
+| Q-16 | Preset together with another filter | Safe error, no silent change of the preset |
+| Q-17 | Patients who all differ; three patients who have the evidence only together | Exact set of patients, compared privately with a list made by hand |
+| Q-18 | 36 diagnosis events of 12 patients | 12 |
+| Q-19 | Empty start date or age in a published medication | The schema refuses it |
+| Q-20 | Each command line option changed or removed | The count changes as worked out by hand |
+| Q-21 | Repeated JSON field, also inside `lab`; age such as `1_8` | Safe error |
+| Q-22 | Rejected HbA1c, metformin or diabetes record; unreadable record | `REVIEW_REQUIRED` in every answer, without a number |
+| Q-22b | Rejected record with a damaged or unreviewed code | Flags; the code is not corrected |
+| Q-22c | Rejected record of another disease, another reviewed lab test or an electrocardiogram | Does not flag |
+| Q-22d | Accepted diagnosis with a whole code that no list has | Accepted, no flag |
+| Q-23 | Dataset without a saved quality state | Answers, with `REVIEW_REQUIRED` |
+| Q-24 | New dataset goes live directly after the first read | Count, ID and quality all describe the old dataset |
+| Q-25 | Four clients during a publication | Each answer fits its question and its dataset; order is checked within one client only |
+| Q-26 | Threshold with 40 decimal places that end in zeros | Same answer as without the zeros |
+| Q-27 | Drug name that is a part of another ingredient | No match |
 | P-01 | Same patient across tables and reruns | Same alias, no orphan, no permanent raw map |
 | P-02 | Separate domain/namespace | Different alias; deterministic same context, no collision |
 | P-03 | Source identifying test markers | No identifying values in published DB, logs, responses/errors, catalog, certificate; private source locator audit only |
 | P-04 | True counts 0,1,9,10,11 | 0–9 same suppressed response; 10+ release, no alternate leakage |
 | P-05 | Direct HTTP SQL-looking values, malicious operator, extra fields | Safe rejection or bound literal; DB state and query semantics unchanged |
 | P-06 | Raw SQL / patient export | Absent |
+| P-06a | Reader connection tries to write, read another file, export, attach, install or change a setting | Database refuses each one |
+| P-06e | Arguments that `serve` gives to Uvicorn | `127.0.0.1` only, access log off, connection limit 16 |
+| P-06f | Settings that DuckDB reports for a reader | No external access, no temporary files, 2 GB memory limit, locked |
+| P-06g | Query with a hidden or shown count | Nothing in the output or the log |
+| P-06b | Request with another host name, a plain text body or a large body | Refused with 400, 422 and 413 |
+| P-06h | Body over 4,096 bytes, with and without a length | 413 |
+| P-06c | Database or file failure during a request | Generic 500; no path in the answer or the log |
+| P-06d | Port that cannot exist | Safe error, no trace with local paths |
 | P-07 | Suppressed or unverified certificate | No count/hash/membership or false verification PASS |
 | P-08 | Key missing, damaged or replaced in an existing workspace, also when `active.json` is gone | Fail, no silent key rotation |
 | P-09 | Raw stage/temporary mapping | Closed, cleaned, no raw tables in candidate |

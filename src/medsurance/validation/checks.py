@@ -6,6 +6,7 @@ record also gets the reasons.
 """
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 import duckdb
 
@@ -15,6 +16,7 @@ from medsurance.validation.catalog import (
     DIABETES_CODE,
     DRUG_NAMES,
     DRUG_TEXTS,
+    ECG_CODE,
     GLOBULIN_CODE,
     HBA1C_CODE,
     LAB_UNITS,
@@ -37,9 +39,14 @@ CODE_FORMAT = r"\d{1,18}"
 # Nobody is known to have lived for longer than 122 years.
 OLDEST_AGE = 122
 
+# The reviewed codes that are not HbA1c. Any other code could be HbA1c, for example by
+# another method.
+OTHER_LAB_CODES = tuple(sorted({*LAB_UNITS, *CATEGORIES, ECG_CODE} - {HBA1C_CODE}))
+
 # Each SELECT reads "marked" and names the values that the rules below use.
 # DuckDB ignores letter case, so a plain "code" here means the raw CODE column.
-# A missing code could be any code, so the record could affect the cohort.
+# could_affect_cohort is false only if the code shows that the record is unrelated. A
+# missing or damaged code could be any code. It is flagged and never corrected.
 NORMALIZED_VALUES = {
     "patients": """
         SELECT
@@ -62,8 +69,11 @@ NORMALIZED_VALUES = {
             given(CODE) AS code,
             given(START) AS start_text,
             given(STOP) AS stop_text,
-            coalesce(given(marked.CODE) = '{DIABETES_CODE}', true)
-                AS could_affect_cohort
+            coalesce(
+                given(marked.CODE) = '{DIABETES_CODE}'
+                    OR NOT regexp_full_match(given(marked.CODE), '{CODE_FORMAT}'),
+                true
+            ) AS could_affect_cohort
         FROM marked
     """,
     "medications": """
@@ -131,7 +141,8 @@ NORMALIZED_VALUES = {
             given(UNITS) AS raw_unit,
             CASE WHEN value_type = 'numeric' THEN lab_unit END AS unit_code,
             given(marked.CODE) IN (SELECT lab_code FROM lab_units) AS is_known_lab,
-            coalesce(given(marked.CODE) = '{HBA1C_CODE}', true) AS could_affect_cohort
+            coalesce(given(marked.CODE) NOT IN {OTHER_LAB_CODES}, true)
+                AS could_affect_cohort
         FROM marked
         LEFT JOIN lab_units
             ON lab_code = given(marked.CODE) AND lab_unit = given(UNITS)
@@ -226,6 +237,11 @@ WARNING_RULES = {
     },
     "observations": {"AFTER_DEATH": "start_date > death_date"},
 }
+
+
+# REVIEW_REQUIRED means that a rejected or unreadable record could change the answer to
+# the official question. It never says how many records, or which ones.
+type DataQuality = Literal["NO_REVIEW_FLAGS", "REVIEW_REQUIRED"]
 
 
 @dataclass(frozen=True)

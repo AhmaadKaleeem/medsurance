@@ -13,7 +13,7 @@ The rest of this page is for engineers. It describes the plan, and the code can 
 Version 1.0 | Frozen ADRs 01–07 govern. This is a proposed concrete implementation, not executed code.
 
 ## 1. Runtime and boundaries
-Python 3.12, DuckDB, FastAPI, Pydantic, Uvicorn, pytest, httpx (test client). Standard library for CSV reference, HMAC, secrets, date parsing, pathlib, argparse and timing. The lock between processes uses SQLite from the standard library. Pin verified dependency versions after local setup; no version claims before testing. No Polars/pandas dependency in production. One codebase, vertical modules:
+Python 3.12, DuckDB, FastAPI, Pydantic, Uvicorn, pytest. The API tests use a real local server and the standard HTTP client, so httpx is not needed. Standard library for CSV reference, HMAC, secrets, date parsing, pathlib, argparse and timing. The lock between processes uses SQLite from the standard library. Pin verified dependency versions after local setup; no version claims before testing. No Polars/pandas dependency in production. One codebase, vertical modules:
 ```
 medsurance/
   pyproject.toml
@@ -152,7 +152,7 @@ This is the schema in `src/medsurance/storage/candidate.py`. Each alias must hav
 | `conditions` | `patient_id`, `encounter_alias`, `code`, `start_date`, `stop_date` |
 | `medications` | `patient_id`, `encounter_alias`, `payer_alias`, `code`, `generic_name`, `start_date`, `stop_date`, `age_at_start` |
 | `observations` | `patient_id`, `encounter_alias`, `code`, `observed_date`, `value_type`, `value_numeric`, `value_text`, `unit_code` |
-| `dataset_meta` | `snapshot_id`, `rule_version`, `dates_shifted`, `created_at` |
+| `dataset_meta` | `snapshot_id`, `rule_version`, `dates_shifted`, `created_at`, `data_quality` |
 
 - `death_recorded` is true when the source has a death date, also when the date is not readable. Then `death_date` is empty.
 - There is no `event_id`. No query needs it, and a number in source order would link a row to the source.
@@ -245,13 +245,92 @@ One QuerySpec: optional diagnosis_code, medication (reviewed generic ingredient)
 
 Use first selected medication CTE: MIN(start_date) over all events for ingredient, then age eligibility at earliest date, then lab threshold and later date in same EXISTS. Conditions EXISTS independent of date. Use DISTINCT patient IDs (internal) and COUNT DISTINCT (release input). For diagnosis-only/drug-only/lab-only use reviewed SQL fragments selected by server; bind every user value, allowlisted operator mapping only. NEVER concatenate field names from requests. No raw SQL error/trace; no database query parameter echoed in 422 validation response. Read-only local snapshot connection, single API worker, no raw DB download. If practical disable external access on query connection after setup; verify supported DuckDB settings rather than assume. Lock holds through read. API localhost only; no public hosting or wildcard CORS.
 
+### How queries work now (Stage 4)
+
+`queries/models.py` checks a question. `queries/service.py` counts. `privacy/release.py` decides if the count can be shown. The command line and the API both call `count_cohort`, so they follow the same rules.
+
+1. Pydantic accepts only the fields above. Any other field, type, code, unit or operator stops the query with a fixed message.
+2. `compile_query` joins fixed SQL texts. It uses only the parts that the question needs.
+3. Each value goes to DuckDB as a named parameter, apart from the SQL. The operator comes from a fixed table of five.
+4. `open_snapshot` holds the shared lock during the read. The count, the dataset ID and the data quality come from this one connection.
+5. `release` returns a count of 10 or more. For 0 to 9 it returns one fixed answer without the count. Both answers name the dataset and its data quality.
+
+**Exact numbers.** The normal JSON reader turns `5.70000000000000000001` into `5.7`. The API and the command line read each value as a `Decimal`, and DuckDB receives and compares it as `DECIMAL(38, 20)`. The service sets this scale itself, because DuckDB turns a longer `Decimal` into a rounded `DOUBLE`. A 21st decimal place is refused.
+
+**The first medication.** `arg_min` gives the age at the earliest start. DuckDB's `arg_min` skips a row with an empty age, which could give the age at a later start. Both columns are `NOT NULL` in the published schema, so this cannot occur. Two starts on one day have the same age.
+
+**Data quality.** Ingestion saves `REVIEW_REQUIRED` in `dataset_meta` if a rejected record could change the official cohort, or if a record did not load. If not, it saves `NO_REVIEW_FLAGS`. The rules for this are the ones that the ingestion report already uses. The table shows them.
+
+| Rejected record | Flags the dataset | Does not flag |
+|---|---|---|
+| Patient | Always | |
+| Diagnosis | Diabetes code; missing code; code that is not 1 to 18 digits, such as `44054006.0` | Whole code of another disease |
+| Lab | HbA1c code; missing code; code in no reviewed list, such as `LOINC 4548-4` or `17856-6` | Other reviewed lab code; electrocardiogram report |
+| Medication | Metformin; no sure name | Reviewed as another drug |
+
+A flag never changes a record. The code stays as it is, and the record stays rejected. A wrong digit can give the whole code of another disease, and no rule here can see that.
+
+**How the state is saved.** The value is written in the same transaction as the data, so it goes live with it. A dataset without this column gives `REVIEW_REQUIRED`. It is not changed, because a published dataset is read-only.
+
+**The database connection.** Read-only access stops changes, but it does not stop reading other files. Each reader therefore has these fixed settings, and `lock_configuration` keeps them:
+
+| Setting | Effect |
+|---|---|
+| `enable_external_access = false` | No other file, no network, no export |
+| Extension settings off | No download and no automatic load of an extension |
+| `memory_limit = 2GB` | A limit for all readers in the process |
+| `max_temp_directory_size = 0KB` | No patient data in temporary files |
+
+DuckDB can still read the bytes of its own open file. The typed filters are the first barrier, because no request can contain SQL. Ingestion does not use these settings, because it must read the source files.
+
+**The network.** The API listens on `127.0.0.1` only. It accepts only the host names `127.0.0.1` and `localhost`, so a website cannot point its own name at it. It sends no CORS header, so another website cannot read an answer. A body can have 4,096 bytes. The connection limit is set to 16. How Uvicorn counts is in [api.md](api.md#answers). The access log is off, because an address can hold any typed text.
+
+**Known risks**
+
+- **Repeated queries.** Two allowed counts can show one patient. The example is below.
+- **Response time** was not proven equal for all hidden counts.
+- **No login.** Every program and user on the computer can ask questions and can use all connections.
+- **Any diagnosis code is accepted.** There is no reviewed list. The answer does not show if the code exists.
+
+### How two counts can show one patient
+
+This example is made up. A dataset has 30 patients, and each has one HbA1c value. One patient has 7.3%. The others have 8.0%. In the dataset, 25 patients have diagnosis `73211009` (diabetes) and 5 do not.
+
+| Question | Answer |
+|---|---:|
+| HbA1c equal to 7.3% | hidden |
+| HbA1c 7.3% or more | 30 |
+| HbA1c above 7.3% | 29 |
+| HbA1c 7.3% or more, with diabetes | 25 |
+| HbA1c above 7.3%, with diabetes | 24 |
+
+1. 30 minus 29 is 1. The first answer was hidden, but now we know it.
+2. 25 minus 24 is also 1. So this one patient has diabetes.
+
+Suppose that someone already knows that a colleague is in the data and had an HbA1c of 7.3%. The two subtractions then tell them about the diagnosis of the colleague. No answer held a name, and each count was above 10.
+
+Suppression hides one small answer. It does not compare answers with each other, so it does not prevent this. Made-up IDs do not prevent it either.
+
+Stronger protection needs more than one of these, and each has a cost:
+
+- **Users with a login and a query history**, so the service can see who asks what.
+- **A check for overlap**, which refuses a question that differs by a few patients from an earlier one. Several users can still work together.
+- **Rounded counts or fixed thresholds**, which hide small differences but give less exact answers.
+- **Differential privacy**, which adds controlled noise and a limit on the number of questions.
+
+None of these is built. Use synthetic data only.
+
+**What is not here yet.** The answer has no certificate, and no independent method has checked the count. `GET /api/v1/datasets/status` has no row totals, because the total of a small dataset could reveal a count.
+
 ## 7. API contract
+See [api.md](api.md) for what the API does now. This section holds the plan, and the certificate in it is not built.
+
 POST /api/v1/cohorts/query, Content-Type application/json:
 ```json
 {"diagnosis_code":"44054006","medication":"metformin","minimum_age_at_first_medication":18,"lab":{"code":"4548-4","operator":"gt","value":5.7,"unit":"%"},"lab_timing":"after_first_medication"}
 ```
 GET /api/v1/cohorts/presets/metformin-hba1c uses identical service and QuerySpec. GET /health readiness (200 ready; 503 no active dataset); GET /api/v1/catalog approved codes/ingredients/unit/operator lists, no counts; GET /api/v1/datasets/status safe ingest summary, no source paths/keys, no patient IDs.
-Success 200: {"status":"released","count":120,"certificate":{...}} (made-up count, illustrative only). Suppression 200: {"status":"suppressed","count":null,"reason":"minimum_cohort_size"}; omit certificate unless safely redacted. Same shape for 0–9; no exact internal count/membership via log/error/headers/debug. Invalid request 422 with fixed safe error code/message (no raw Pydantic input/context); no snapshot 503; unexpected failure 500 generic. No raw stack trace. CLI uses same release service, not bypass. Use parameterized SQL, strict request limits and safe exceptions, not frontend validation as defense.
+The two dataset fields that are now in each answer are in api.md. Success 200: {"status":"released","count":120,"certificate":{...}} (made-up count, illustrative only). Suppression 200: {"status":"suppressed","count":null,"reason":"minimum_cohort_size"}; omit certificate unless safely redacted. Same shape for 0–9; no exact internal count/membership via log/error/headers/debug. Invalid request 422 with fixed safe error code/message (no raw Pydantic input/context); no snapshot 503; unexpected failure 500 generic. No raw stack trace. CLI uses same release service, not bypass. Use parameterized SQL, strict request limits and safe exceptions, not frontend validation as defense.
 
 ## 8. Certificate contract (bonus)
 Safe fields: snapshot_id (opaque), rules/schema/query version, query preset id, data_conservation PASS/FAIL/NOT_RUN, integrity check, verification PASS/FAIL/NOT_RUN, privacy decision, date_shift_invariance PASS/FAIL/NOT_RUN or NOT_APPLICABLE. Official independent comparison only marked PASS if run against same snapshot/spec and matched memberships; other filters NOT_RUN unless actually verified. Dataset content fingerprint internal by default; no membership hash or small count. Public certificate may include released aggregate count only; suppressed response safest omit certificate. Not cryptographic proof or regulatory certificate.
@@ -260,7 +339,7 @@ Safe fields: snapshot_id (opaque), rules/schema/query version, query preset id, 
 ```powershell
 python -m medsurance ingest --source "D:\\data\\coherent-clinical-data-csv" --workspace "D:\\private\\medsurance"
 python -m medsurance query --preset metformin-hba1c --workspace "D:\\private\\medsurance"
-python -m medsurance serve --workspace "D:\\private\\medsurance" --host 127.0.0.1 --port 8000
+python -m medsurance serve --workspace "D:\\private\\medsurance" --port 8000
 python -m pytest -q
 ```
-Optional --date-shift (default off until bonus tested), verify, benchmark and safe ZIP support after mandatory path. Exit 0 successful ingestion or valid suppressed query; nonzero structurally failed ingestion/invalid query. No original input path printed. Document tested commands in README, not just intended ones.
+Optional --date-shift (default off until bonus tested), verify, benchmark and safe ZIP support after mandatory path. Exit 0 successful ingestion or valid suppressed query; nonzero structurally failed ingestion/invalid query. No original input path printed. There is no `--host` option: the API has no login, so its address is fixed. Document tested commands in README, not just intended ones.

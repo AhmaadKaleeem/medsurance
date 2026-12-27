@@ -28,7 +28,7 @@ from medsurance.storage.workspace import (
 )
 from medsurance.validation.checks import Outcome, validate
 
-RULE_VERSION = "3.0"
+RULE_VERSION = "3.1"
 
 
 @dataclass(frozen=True)
@@ -136,6 +136,11 @@ def ingest(
                             """
                         ).fetchall()
                     ]
+                # A record that did not load could hold anything.
+                needs_review = any(
+                    outcomes[table].needs_review or checks[table].failures
+                    for table in paths
+                )
                 create_alias_tables(connection, key, shift_dates=shift_dates)
                 build_candidate(
                     connection,
@@ -144,6 +149,9 @@ def ingest(
                     run_id,
                     RULE_VERSION,
                     dates_shifted=shift_dates,
+                    data_quality=(
+                        "REVIEW_REQUIRED" if needs_review else "NO_REVIEW_FLAGS"
+                    ),
                 )
                 # Check all files at the end, so a change to an early file is found too.
                 for table, path in paths.items():

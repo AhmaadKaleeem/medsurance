@@ -1,14 +1,18 @@
 """Build the candidate, a new database file that holds only approved data."""
 
 from pathlib import Path
+from typing import get_args
 
 import duckdb
 
 from medsurance.ingestion.source import IngestionError
+from medsurance.validation.checks import DataQuality
 
 ALIAS = "VARCHAR CHECK (regexp_full_match({column}, '[0-9a-f]{{64}}'))"
 # Python and the API cannot hold a date outside these years.
 DATE = "DATE CHECK ({column} BETWEEN DATE '0001-01-01' AND DATE '9999-12-31')"
+
+QUALITY_VALUES = get_args(DataQuality.__value__)
 
 # Only these tables and columns can be published. Each has its type and its rule.
 PUBLISHED_COLUMNS = {
@@ -65,6 +69,7 @@ PUBLISHED_COLUMNS = {
         "rule_version": "VARCHAR NOT NULL",
         "dates_shifted": "BOOLEAN NOT NULL",
         "created_at": "TIMESTAMPTZ NOT NULL",
+        "data_quality": f"VARCHAR NOT NULL CHECK ({{column}} IN {QUALITY_VALUES})",
     },
 }
 
@@ -118,6 +123,7 @@ def build_candidate(
     rule_version: str,
     *,
     dates_shifted: bool,
+    data_quality: DataQuality,
 ) -> None:
     """Fill a new database file from staging, in one transaction.
 
@@ -136,8 +142,8 @@ def build_candidate(
         for table, query in PUBLISHED_ROWS.items():
             connection.execute(f"INSERT INTO candidate.{table} {query}")
         connection.execute(
-            "INSERT INTO candidate.dataset_meta VALUES (?, ?, ?, now())",
-            [snapshot_id, rule_version, dates_shifted],
+            "INSERT INTO candidate.dataset_meta VALUES (?, ?, ?, now(), ?)",
+            [snapshot_id, rule_version, dates_shifted, data_quality],
         )
         check_candidate(connection, accepted)
         connection.commit()

@@ -52,3 +52,30 @@ def write_source(folder: Path) -> Path:
     for table in SOURCE_COLUMNS:
         write_table(folder, table, [{}])
     return folder
+
+
+def write_people(
+    folder: Path, people: dict[str, dict[str, list[dict[str, str]]]]
+) -> Path:
+    """Write different patients. By default each one matches the official question.
+
+    Args:
+        folder: The new folder.
+        people: The rows of each patient, by patient ID and table. A table that is not
+            here gets one valid row. An empty list gives the patient no row in it.
+    """
+    folder.mkdir(parents=True)
+    for table in SOURCE_COLUMNS:
+        link = "Id" if table == "patients" else "PATIENT"
+        rows = [
+            {link: person, **row}
+            for person, case in people.items()
+            for row in case.get(table, [{}])
+        ]
+        write_table(folder, table, rows)
+    return folder
+
+
+def write_cohort(folder: Path, patients: int) -> Path:
+    """Write identical patients who match the official question."""
+    return write_people(folder, {f"p{number}": {} for number in range(patients)})

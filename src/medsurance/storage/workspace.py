@@ -27,6 +27,19 @@ from medsurance.privacy.aliases import NAMESPACE, make_alias
 KEY_BYTES = 32
 STALE_SECONDS = 24 * 60 * 60
 
+# A reader needs only its own database. Two readers in one process share one DuckDB
+# instance, so each reader must use the same settings.
+READER_SETTINGS: dict[str, str | bool | int | float | list[str]] = {
+    "enable_external_access": False,
+    "autoinstall_known_extensions": False,
+    "autoload_known_extensions": False,
+    "allow_community_extensions": False,
+    "python_enable_replacements": False,
+    "memory_limit": "2GB",
+    "max_temp_directory_size": "0KB",  # Never write patient data to a temporary file.
+    "lock_configuration": True,
+}
+
 
 @contextmanager
 def file_lock(
@@ -169,7 +182,9 @@ def open_snapshot(workspace: Path) -> Iterator[duckdb.DuckDBPyConnection]:
     with file_lock(workspace / "publish.lock", shared=True):
         name = read_active(active_path)
         with duckdb.connect(
-            workspace / "snapshots" / f"{name}.duckdb", read_only=True
+            workspace / "snapshots" / f"{name}.duckdb",
+            read_only=True,
+            config=READER_SETTINGS,
         ) as connection:
             yield connection
 

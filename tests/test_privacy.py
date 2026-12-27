@@ -79,7 +79,13 @@ PUBLISHED_COLUMNS = {
         "value_text",
         "unit_code",
     },
-    "dataset_meta": {"snapshot_id", "rule_version", "dates_shifted", "created_at"},
+    "dataset_meta": {
+        "snapshot_id",
+        "rule_version",
+        "dates_shifted",
+        "created_at",
+        "data_quality",
+    },
 }
 
 
