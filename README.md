@@ -12,7 +12,7 @@
 
 Medical researchers often need to know how many patients fit a study. The answer sits in large, messy files next to names, addresses and ID numbers.
 
-Medsurance keeps that work on one computer. You point it at a folder of data files. It loads them and records every row it could not read. The finished version will answer the study question with a count, and hide any count below 10.
+Medsurance keeps that work on one computer. You point it at a folder of data files. It rejects broken and impossible rows, with a reason for each one. Then it replaces names, addresses and ID numbers with made-up IDs. The finished version will answer the study question with a count, and hide any count below 10.
 
 ## How it works
 
@@ -21,16 +21,16 @@ flowchart LR
     A[Load] --> B[Check] --> C[Protect] --> D[Publish] --> E[Answer]
     classDef ready fill:#1f6feb,stroke:#1f6feb,color:#ffffff
     classDef next fill:#eaeef2,stroke:#8c959f,color:#24292f
-    class A ready
-    class B,C,D,E next
+    class A,B,C,D ready
+    class E next
 ```
 
 | Stage | What it does | Status |
 |:---|:---|:---:|
 | **Load** | Reads four data files and records every broken row | Ready |
-| **Check** | Removes repeated rows and rejects impossible ones, with a reason | In review |
-| **Protect** | Replaces names, addresses and ID numbers with made up IDs | Planned |
-| **Publish** | Switches to new data only when every check passes | Planned |
+| **Check** | Removes repeated rows and rejects impossible ones, with a reason | Ready |
+| **Protect** | Replaces names, addresses and ID numbers with made-up IDs | Ready |
+| **Publish** | Switches to new data only when every check passes | Ready |
 | **Answer** | Returns a count, or hides it when fewer than 10 patients match | Planned |
 
 ## Quick start
@@ -49,6 +49,10 @@ Load a folder that holds `patients.csv`, `conditions.csv`, `medications.csv` and
 ```powershell
 .\.venv\Scripts\python.exe -m medsurance ingest --source "D:\data\clinical" --workspace "D:\private\medsurance"
 ```
+
+The workspace then holds the protected dataset. Add `--date-shift` to also move all dates of each patient by one secret number of days.
+
+Back up `secrets\key.bin` and `key-check.txt` from the workspace to a private place. The same key gives a patient the same made-up ID in each run. If the key is lost, the next run stops and you need a new workspace.
 
 Use synthetic data only. Do not use Medsurance with real patient data.
 

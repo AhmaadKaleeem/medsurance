@@ -212,7 +212,7 @@ def test_audit_locates_each_removed_record_without_values(
             "locator": number,
             "row_status": row_status,
             "reason_codes": reasons,
-            "rule_version": "2.2",
+            "rule_version": "3.0",
         }
         for number, row_status, reasons in [
             (2, "REJECTED", ["MISSING_ID", "INVALID_DATE"]),

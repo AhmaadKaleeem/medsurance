@@ -1,4 +1,4 @@
-"""Load the source files into private DuckDB staging."""
+"""Run one ingestion, from the source files to the published dataset."""
 
 import glob
 import json
@@ -17,9 +17,18 @@ from medsurance.ingestion.source import (
     hash_file,
     read_header,
 )
+from medsurance.privacy.aliases import create_alias_tables
+from medsurance.storage.candidate import build_candidate
+from medsurance.storage.workspace import (
+    delete_old,
+    file_lock,
+    load_key,
+    publish,
+    remove_stale_runs,
+)
 from medsurance.validation.checks import Outcome, validate
 
-RULE_VERSION = "2.2"
+RULE_VERSION = "3.0"
 
 
 @dataclass(frozen=True)
@@ -33,11 +42,20 @@ class TableSummary:
     extra_columns: int = 0
 
 
-def ingest(source: Path, workspace: Path) -> dict[str, TableSummary]:
-    """Load and validate a source folder, write the audit and delete staging.
+def ingest(
+    source: Path, workspace: Path, *, shift_dates: bool = False
+) -> dict[str, TableSummary]:
+    """Load, check and publish a source folder, and write the audit.
+
+    If any step fails, the dataset that was active before stays active.
+
+    Args:
+        source: The folder with the four CSV files. It is only read.
+        workspace: The private folder for the key, the dataset and the audits.
+        shift_dates: Move all dates of a patient by one secret number of days.
 
     Raises:
-        IngestionError: The source or the workspace is not usable.
+        IngestionError: The source or the workspace is not usable, or a check failed.
     """
     source = source.resolve()
     workspace = workspace.resolve()
@@ -55,73 +73,96 @@ def ingest(source: Path, workspace: Path) -> dict[str, TableSummary]:
 
     runs = workspace / "runs"
     runs.mkdir(parents=True, exist_ok=True)
+    remove_stale_runs(workspace)
+    key = load_key(workspace)
     checks = {}
     audit = []
-    # The connection closes first, so Windows can delete the folder.
-    with (
-        tempfile.TemporaryDirectory(prefix="run-", dir=runs) as run_folder,
-        duckdb.connect(Path(run_folder) / "staging.duckdb") as connection,
-    ):
-        run_id = Path(run_folder).name
-        connection.execute("SET temp_directory = ?", [run_folder])
-        for table, path in paths.items():
-            checks[table] = load_table(
-                connection, path, table, headers[table], Path(run_folder)
-            )
-            audit += [
-                {
-                    "run_id": run_id,
-                    "source": path.name,
-                    "locator_type": "byte_offset",
-                    "locator": failure.start,
-                    "row_status": "PARSE_FAILED",
-                    "reason_codes": failure.reasons,
-                    "rule_version": RULE_VERSION,
-                }
-                for failure in checks[table].failures
-            ]
+    run_folder = Path(tempfile.mkdtemp(prefix="run-", dir=runs))
+    run_id = run_folder.name
+    candidate = run_folder / "candidate.duckdb"
+    try:
+        # The lock shows other runs that this folder is in use.
+        with file_lock(run_folder / "run.lock"):
+            # The connection closes first, so Windows can delete the folder. All raw
+            # data is gone before the new dataset is published.
+            with (
+                tempfile.TemporaryDirectory(
+                    prefix="raw-", dir=run_folder
+                ) as raw_folder,
+                duckdb.connect(Path(raw_folder) / "staging.duckdb") as connection,
+            ):
+                connection.execute("SET temp_directory = ?", [raw_folder])
+                for table, path in paths.items():
+                    checks[table] = load_table(
+                        connection, path, table, headers[table], Path(raw_folder)
+                    )
+                    audit += [
+                        {
+                            "run_id": run_id,
+                            "source": path.name,
+                            "locator_type": "byte_offset",
+                            "locator": failure.start,
+                            "row_status": "PARSE_FAILED",
+                            "reason_codes": failure.reasons,
+                            "rule_version": RULE_VERSION,
+                        }
+                        for failure in checks[table].failures
+                    ]
 
-        outcomes = validate(connection)
-        for table, path in paths.items():
-            audit += [
-                {
-                    "run_id": run_id,
-                    "source": path.name,
-                    "locator_type": "record_number",
-                    "locator": number,
-                    "row_status": row_status,
-                    "reason_codes": reasons,
-                    "rule_version": RULE_VERSION,
-                }
-                for number, row_status, reasons in connection.execute(
-                    f"""
-                    SELECT
-                        record_number,
-                        row_status,
-                        CASE
-                            WHEN row_status = 'ACCEPTED' THEN warning_codes
-                            ELSE reason_codes
-                        END AS codes
-                    FROM {table}_checked
-                    WHERE len(codes) > 0
-                    ORDER BY record_number
-                    """
-                ).fetchall()
-            ]
-        # Check all files at the end, so a change to an early file is found too.
-        for table, path in paths.items():
-            if hash_file(path) != digests[table]:
-                raise IngestionError(
-                    "SOURCE_CHANGED", f"{path.name} changed during the run."
+                outcomes = validate(connection)
+                for table, path in paths.items():
+                    audit += [
+                        {
+                            "run_id": run_id,
+                            "source": path.name,
+                            "locator_type": "record_number",
+                            "locator": number,
+                            "row_status": row_status,
+                            "reason_codes": reasons,
+                            "rule_version": RULE_VERSION,
+                        }
+                        for number, row_status, reasons in connection.execute(
+                            f"""
+                            SELECT
+                                record_number,
+                                row_status,
+                                CASE
+                                    WHEN row_status = 'ACCEPTED' THEN warning_codes
+                                    ELSE reason_codes
+                                END AS codes
+                            FROM {table}_checked
+                            WHERE len(codes) > 0
+                            ORDER BY record_number
+                            """
+                        ).fetchall()
+                    ]
+                create_alias_tables(connection, key, shift_dates=shift_dates)
+                build_candidate(
+                    connection,
+                    candidate,
+                    {table: outcome.accepted for table, outcome in outcomes.items()},
+                    run_id,
+                    RULE_VERSION,
+                    dates_shifted=shift_dates,
                 )
+                # Check all files at the end, so a change to an early file is found too.
+                for table, path in paths.items():
+                    if hash_file(path) != digests[table]:
+                        raise IngestionError(
+                            "SOURCE_CHANGED", f"{path.name} changed during the run."
+                        )
 
-    # Mode 0o700 lets only the owner and administrators open the folder.
-    (workspace / "audits").mkdir(exist_ok=True)
-    audit_folder = workspace / "audits" / run_id
-    audit_folder.mkdir(mode=0o700)
-    (audit_folder / "ingestion.jsonl").write_text(
-        "".join(f"{json.dumps(entry)}\n" for entry in audit), encoding="utf-8"
-    )
+            # Mode 0o700 lets only the owner and administrators open the folder.
+            (workspace / "audits").mkdir(exist_ok=True)
+            audit_folder = workspace / "audits" / run_id
+            audit_folder.mkdir(mode=0o700)
+            (audit_folder / "ingestion.jsonl").write_text(
+                "".join(f"{json.dumps(entry)}\n" for entry in audit), encoding="utf-8"
+            )
+            publish(workspace, candidate, run_id)
+    finally:
+        delete_old(run_folder)
+
     return {
         table: TableSummary(
             loaded=check.records - len(check.failures),

@@ -2,11 +2,58 @@
 
 ## In plain words
 
-This page records how long Medsurance takes and how much memory it uses. Loading and checking exist today, so only they have results. The numbers come from one laptop and a few runs. They show the size of the cost, not a guaranteed speed.
+This page records how long Medsurance takes and how much memory it uses. Loading, checking, protecting and publishing exist today, so only they have results. The numbers come from one laptop and a few runs. They show the size of the cost, not a guaranteed speed.
+
+## Stage 3: protect and publish
+
+Measured on 28 December 2026. This is the current result. It covers the full command, from the source files to the active dataset. Date shift was off.
+
+| Measure | Run 1 | Run 2 | Run 3 | Median |
+|---|---:|---:|---:|---:|
+| Time for the full command | 30.97 s | 35.85 s | 48.08 s | 35.85 s |
+| Check the rows | 13.98 s | 13.31 s | 19.38 s | 13.98 s |
+| Make the aliases | 2.91 s | 4.40 s | 7.21 s | 4.40 s |
+| Build and check the new dataset | 3.01 s | 3.62 s | 5.68 s | 3.62 s |
+| Publish | 0.01 s or less | 0.01 s | 0.01 s | 0.01 s |
+| Peak process memory (RSS) | 901 MB | 907 MB | 900 MB | 901 MB |
+| Peak size of temporary files | 355 MB | 329 MB | 369 MB | 355 MB |
+
+The published file was 45,101,056 bytes, about 43 MB, after the last run.
+
+**The laptop was busy.** Other programs ran, and the times rose from run to run. Stage 2 code took 22.55 s and 774 MB between runs 1 and 2. Its earlier times were 17.96 s to 18.68 s. Do not compare the Stage 3 times with those earlier times.
+
+The row counts are the same as in Stage 2: 1,847,174 accepted, 42,609 rejected, 1,249 repeated and 0 failed. The two new rules, `INVALID_CODE` and `IMPLAUSIBLE_AGE`, found no row in this source.
+
+These checks ran on the published file. A separate program compared it with the raw source.
+
+| Check | Result |
+|---|---|
+| Raw IDs, names, addresses, places or ID numbers among 342,176 different text values | 0 found |
+| Patient ID shapes, SSN shapes, addresses or the key in the bytes of the file | 0 found |
+| Patient ID shapes in the audits | 0 found |
+| Events without a patient | 0 |
+| Patients with the expected alias | 3,539 of 3,539 |
+| Age at the start of a medication | 0 to 109 years |
+| Rule check from Stage 2, run again on the new audit | 0 differences in 1,891,032 rows |
+
+A search of the bytes can miss text that DuckDB compressed. The first check reads the values themselves, so it does not have this limit.
+
+**Date shift.** One more run used `--date-shift` with the same key. All 3,539 patients moved by 1 to 180 days, forward or back. After the shift was undone, 0 rows differed in the four tables, ages included. This does not prove that the cohort stays the same. Stage 5 does that check.
+
+The base is commit `6bf0c53` with uncommitted changes, in these files:
+
+| File | Blob |
+|---|---|
+| `src/medsurance/cli.py` | `e244459` |
+| `src/medsurance/ingestion/staging.py` | `a2a1bc9` |
+| `src/medsurance/validation/checks.py` | `3d74e37` |
+| `src/medsurance/privacy/aliases.py` | `10ed368` |
+| `src/medsurance/storage/candidate.py` | `ffed489` |
+| `src/medsurance/storage/workspace.py` | `8a17dd8` |
 
 ## Stage 2: load and check
 
-Measured on 28 December 2026. This is the current result. It covers the full command: load, remove repeated rows, check the rules and normalize the values.
+Measured on 28 December 2026. Stage 3 now includes this work. It covers the full command: load, remove repeated rows, check the rules and normalize the values.
 
 | Measure | Result | Runs |
 |---|---|---:|
@@ -115,7 +162,7 @@ These are proposed goals from the [product requirements](PRD.md). They are not r
 |---|---|---|
 | Mean time for an HTTP query | Below 300 ms | Not yet, the query stage does not exist |
 | 95th percentile time for an HTTP query | Below 1 s | Not yet, the query stage does not exist |
-| Loading and checking time | No goal set | See Stage 2 |
+| Time from source files to active dataset | No goal set | See Stage 3 |
 
 ## Method
 

@@ -31,6 +31,12 @@ DATE_FORMAT = (
 # DECIMAL(38, 20) holds each number of this form without rounding.
 NUMBER_FORMAT = r"[+-]?\d{1,18}(\.\d{1,20})?"
 
+# A SNOMED or RxNorm code has digits only.
+CODE_FORMAT = r"\d{1,18}"
+
+# Nobody is known to have lived for longer than 122 years.
+OLDEST_AGE = 122
+
 # Each SELECT reads "marked" and names the values that the rules below use.
 # DuckDB ignores letter case, so a plain "code" here means the raw CODE column.
 # A missing code could be any code, so the record could affect the cohort.
@@ -154,6 +160,10 @@ EVENT_RULES = {
     "BEFORE_BIRTH": "start_date < birth_date",
 }
 
+# Codes are published as written, and other text could be a name. A lab code does not
+# need this rule, because it must be in a reviewed list.
+CODE_RULE = {"INVALID_CODE": f"NOT regexp_full_match(code, '{CODE_FORMAT}')"}
+
 # A condition that is NULL does not reject, so each one handles missing values.
 REJECT_RULES = {
     "patients": {
@@ -162,9 +172,10 @@ REJECT_RULES = {
         "INVALID_DATE": "birth_text IS NOT NULL AND birth_date IS NULL",
         "DEATH_BEFORE_BIRTH": "death_date < birth_date",
     },
-    "conditions": EVENT_RULES,
+    "conditions": {**EVENT_RULES, **CODE_RULE},
     "medications": {
         **EVENT_RULES,
+        **CODE_RULE,
         "UNMAPPED_DRUG": """
             code IS NOT NULL AND code_name IS NULL AND generic_name IS NULL
         """,
@@ -210,6 +221,8 @@ WARNING_RULES = {
     "medications": {
         "AFTER_DEATH": "start_date > death_date",
         "DRUG_MATCHED_BY_NAME": "code_name IS NULL AND generic_name IS NOT NULL",
+        # The birth date is doubtful. It is reported and never replaced by a guess.
+        "IMPLAUSIBLE_AGE": f"age_on(birth_date, start_date) > {OLDEST_AGE}",
     },
     "observations": {"AFTER_DEATH": "start_date > death_date"},
 }
@@ -250,7 +263,7 @@ def validate(connection: duckdb.DuckDBPyConnection) -> dict[str, Outcome]:
             trim(raw, ' ' || chr(9) || chr(10) || chr(13) || chr(160)), ''
         );
         CREATE TEMP MACRO written_date(raw) AS CASE
-            WHEN regexp_full_match(raw, '{DATE_FORMAT}')
+            WHEN regexp_full_match(raw, '{DATE_FORMAT}') AND left(raw, 4) <> '0000'
             THEN try_cast(left(raw, 10) AS DATE)
         END;
         CREATE TEMP MACRO has_offset(raw) AS
@@ -259,6 +272,13 @@ def validate(connection: duckdb.DuckDBPyConnection) -> dict[str, Outcome]:
             WHEN length(raw) > 10 AND written_date(raw) IS NOT NULL
             THEN try_cast(raw AS TIMESTAMPTZ)
         END;
+        -- Whole years on the calendar. Someone born on 29 February is a year older on
+        -- 1 March, if the year has no 29 February.
+        CREATE TEMP MACRO age_on(born, event_date) AS
+            year(event_date) - year(born) - CAST(
+                month(event_date) * 100 + day(event_date)
+                < month(born) * 100 + day(born) AS INTEGER
+            );
         -- Do not let the clock setting of this computer change a comparison.
         SET TimeZone = 'UTC';
         """

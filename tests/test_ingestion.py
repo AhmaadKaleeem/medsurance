@@ -467,11 +467,11 @@ def test_broken_rows_are_audited_without_values(
     """Each broken row gets one entry that locates it and shows no value."""
     path = write_conditions(
         source,
-        b'2010-01-01,,p1,e,c,"two\nlines"\n'
+        b'2010-01-01,,p1,e,1234,"two\nlines"\n'
         b"Fakename-many,\xff,p,e,c,d,extra,more\n"
         b"Fakename-few,2\n"
         b"Fakename-\xff,2,p,e,c,d\n"
-        b"2010-01-01,,p1,e,c,last\n",
+        b"2010-01-01,,p1,e,1234,last\n",
     )
     path.write_bytes(path.read_bytes().replace(b"\n", line_end))
 
@@ -538,7 +538,7 @@ def test_command_prints_a_report_without_values(
 ) -> None:
     """The report gives files, counts and time, and no path or value."""
     (source / "conditions.csv").write_text(
-        f"{CONDITIONS_HEADER},Fakename\n2010-01-01,,p1,e,c,d,x\n\nshort\n",
+        f"{CONDITIONS_HEADER},Fakename\n2010-01-01,,p1,e,1234,d,x\n\nshort\n",
         encoding="utf-8",
     )
 
@@ -567,7 +567,9 @@ def test_command_prints_a_report_without_values(
         r"0 duplicate\(s\) removed in \d+\.\d\d seconds",
         total,
     )
-    assert note == "The records are checked. No dataset is published yet."
+    assert note == (
+        "The new dataset is active. It holds made-up IDs, not real identities."
+    )
 
 
 def test_unquoted_path_with_a_space_is_not_repeated(

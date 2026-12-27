@@ -43,6 +43,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     ingest_parser.add_argument(
         "--workspace", type=Path, required=True, help="private folder for the run"
     )
+    ingest_parser.add_argument(
+        "--date-shift",
+        action="store_true",
+        help="move all dates of each patient by one secret number of days",
+    )
     arguments = parser.parse_args(argv)
 
     if arguments.command is None:
@@ -51,7 +56,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     start = time.perf_counter()
     try:
-        summary = ingest(arguments.source, arguments.workspace)
+        summary = ingest(
+            arguments.source, arguments.workspace, shift_dates=arguments.date_shift
+        )
     except IngestionError as error:
         print(f"Error {error.code}: {error}", file=sys.stderr)
         return 1
@@ -106,5 +113,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"{sum(outcome.duplicates for outcome in outcomes)} duplicate(s) removed "
         f"in {seconds:.2f} seconds"
     )
-    print("The records are checked. No dataset is published yet.")
+    print("The new dataset is active. It holds made-up IDs, not real identities.")
     return 0

@@ -10,7 +10,7 @@ A second, separate program will also work out the main answer. If the two progra
 
 ## Document status
 
-Automated tests exist for the loading part of ING-01 to ING-05, with ING-04a to ING-04g. They also exist for ING-06 to ING-17. The run reports a rejected metformin row (ING-12e), but the verification part of that case does not exist yet. All other cases are planned, not executed. Use pytest, tmp_path, FastAPI TestClient/httpx, standard-library reference. Generate small local fixtures from organizer data; do not commit source or derived patient data, only fixture generator code and assertions. Never use real patient data.
+Automated tests exist for ING-01 to ING-17, P-01, P-02, P-08, P-09, S-01, S-02 and A-01 to A-05. P-03 is tested for the published file, the audits and the command output, but not for the API. The run reports a rejected metformin row (ING-12e), but the verification part of that case does not exist yet. All other cases are planned, not executed. Use pytest, tmp_path, FastAPI TestClient/httpx, standard-library reference. Generate small local fixtures from organizer data; do not commit source or derived patient data, only fixture generator code and assertions. Never use real patient data.
 
 | ID | Input / condition | Expected assertion |
 |---|---|---|
@@ -68,14 +68,18 @@ Automated tests exist for the loading part of ING-01 to ING-05, with ING-04a to 
 | P-05 | Direct HTTP SQL-looking values, malicious operator, extra fields | Safe rejection or bound literal; DB state and query semantics unchanged |
 | P-06 | Raw SQL / patient export | Absent |
 | P-07 | Suppressed or unverified certificate | No count/hash/membership or false verification PASS |
-| P-08 | Key missing in existing workspace | Fail, no silent key rotation |
+| P-08 | Key missing, damaged or replaced in an existing workspace, also when `active.json` is gone | Fail, no silent key rotation |
 | P-09 | Raw stage/temporary mapping | Closed, cleaned, no raw tables in candidate |
+| P-10 | A name in a diagnosis or drug code column | Reject with `INVALID_CODE`, because codes are published as written |
+| P-11 | Birth date that gives an age above 122 | Keep the row and warn with `IMPLAUSIBLE_AGE`; no date is changed |
 | S-01 | Date shift enabled | Same nonzero allowed offset across patient dates |
 | S-02 | Same key/namespace rerun | Deterministic offset |
 | S-03 | Same/next-day lab, leap birthday | Intervals and original eligibility preserved |
+| S-02a | A shifted date outside the years 1 to 9999 | Abort; no date is clipped; old snapshot stays active |
 | S-04 | Unshifted vs shifted membership | Exact set match, otherwise disable bonus |
 | A-01 | Existing valid snapshot then fatal input | Old snapshot remains active |
 | A-02 | Fault before commit / after commit before publication | No partial dataset |
+| A-02a | Process killed at five points, up to just after the pointer change | One whole dataset is active; the next run cleans up |
 | A-03 | Stale failed run after interruption | Cleanup nonactive stale only, source unchanged |
 | A-04 | Read during publish, Windows open handles | One snapshot per read, safe lock and cleanup |
 | A-05 | Concurrent ingestion | Serialize publication, no corrupt pointer/live run deletion |

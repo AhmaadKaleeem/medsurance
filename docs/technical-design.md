@@ -13,7 +13,7 @@ The rest of this page is for engineers. It describes the plan, and the code can 
 Version 1.0 | Frozen ADRs 01–07 govern. This is a proposed concrete implementation, not executed code.
 
 ## 1. Runtime and boundaries
-Python 3.12, DuckDB, FastAPI, Pydantic, Uvicorn, pytest, httpx (test client). Standard library for CSV reference, HMAC, secrets, date parsing, pathlib, argparse and timing. Use a small cross-process lock library (e.g. filelock) if standard-library Windows locking would add complexity. Pin verified dependency versions after local setup; no version claims before testing. No Polars/pandas dependency in production. One codebase, vertical modules:
+Python 3.12, DuckDB, FastAPI, Pydantic, Uvicorn, pytest, httpx (test client). Standard library for CSV reference, HMAC, secrets, date parsing, pathlib, argparse and timing. The lock between processes uses SQLite from the standard library. Pin verified dependency versions after local setup; no version claims before testing. No Polars/pandas dependency in production. One codebase, vertical modules:
 ```
 medsurance/
   pyproject.toml
@@ -41,13 +41,14 @@ Source folder stays read-only to our code. Private app-data directory outside gi
 ```
 workspace/
   secrets/key.bin
-  active.json               # snapshot id, schema/rules versions, no source path
+  key-check.txt             # shows a changed key, does not reveal it
+  active.json               # snapshot id only
   publish.lock
   runs/<run-id>/             # raw stage, copy without failed records, temp/spill, private audit
   snapshots/<snapshot-id>.duckdb
   audits/<run-id>/ingestion.jsonl  # row status and reasons of removed or flagged rows, restricted
 ```
-**Why Python 3.12.4 is the minimum:** from this version, `os.mkdir` with mode `0o700` restricts a new folder on Windows. Only the owner, administrators and the system can open it. Each run folder and each `audits/<run-id>/` folder uses this mode. An older version ignores the mode on Windows, and the folder takes the access rights of its parent. The mode does not change folders or files that exist already.
+**Why Python 3.12.4 is the minimum:** from this version, `os.mkdir` with mode `0o700` restricts a new folder on Windows. Only the owner, administrators and the system can open it. Each run folder, each `audits/<run-id>/` folder, `secrets/` and `snapshots/` use this mode. An older version ignores the mode on Windows, and the folder takes the access rights of its parent. The mode does not change folders or files that exist already.
 
 Identity namespace explicit and stable by default in a local workspace, not content fingerprint (changed source content must not change same patient's alias). Key random 32 bytes, create once without overwrite, fail if key missing on an existing workspace rather than silently rotating; new explicit namespace/key for isolation. Never include raw data, patient-derived rows or key in Git, AI prompts, demo or Library.
 
@@ -62,6 +63,75 @@ Flow:
 8. Under cross-process lock, atomically replace active pointer via temporary file on same filesystem (flush, replace; close handles); readers acquire lock, resolve one active id, open read-only DuckDB, finish query/close handle before releasing. For MVP serializes query access/publication; ingestion builds candidate without holding query lock. On publish failure preserve old pointer. Never replace open DB file in place. Clean old snapshot only once no readers under lock; optionally keep one previous safe snapshot, with explicit retention; never TTL-delete active.
 9. Cleanup raw DB, mapping and artifacts immediately in finally after closing handles; startup/ingestion clean stale non-active run dirs older than 24 h only when not running. Windows locks can prevent removal; log generic retry status, do not promise offline deletion or forensic erasure. Keep sanitized private audits with documented retention; can retain audit summary in published metadata. Never delete source. On crash candidate unreferenced, old snapshot served. Use same parent volume for publish.
 
+### How privacy and publication work now (Stage 3)
+
+Steps 6, 8 and 9 above are the plan. This part describes the code.
+
+**The secret key**
+
+- The first run makes 32 random bytes with `secrets.token_bytes` and saves them in `secrets/key.bin`.
+- `key-check.txt` holds an alias of a fixed word. It shows a changed key and does not reveal the key.
+- If the key is gone from a used workspace, the run stops with `KEY_MISSING`. A damaged or different key stops it with `KEY_CHANGED`. The run never makes a second key.
+- Keep a private copy of `key.bin` and `key-check.txt`. Without it, the workspace accepts no new data.
+
+**Aliases**
+
+- An alias is the full HMAC-SHA256 digest of `["medsurance-1", domain, value]`, written as JSON. JSON keeps the parts separate, so two different inputs never give the same text.
+- Each kind of value has its own domain. An encounter and a patient with the same source ID get different aliases.
+- Python makes one alias for each distinct ID. DuckDB then joins the aliases to all rows.
+- The alias of a name, an address or an ID number also includes the patient ID. Two people at one address get two aliases, so the data does not show who lives together.
+
+**Age**
+
+- `age_on` subtracts the years, then subtracts 1 if the birthday has not come yet that year. A person born on 29 February has the birthday on 1 March in other years.
+- The age comes from the real dates, before any date shift.
+- An age above 122 keeps the row and gives the warning `IMPLAUSIBLE_AGE`. The longest verified human life was 122 years. No date is changed.
+
+**Diagnosis and drug codes**
+
+Codes are published as written, so a name in a code column would leak. A diagnosis or drug code must have 1 to 18 digits. Any other text rejects the row with `INVALID_CODE`. A lab code must already be in the reviewed list.
+
+**The candidate**
+
+- The candidate is a new, empty database file. `INSERT ... SELECT` fills only the approved columns, so no raw data was ever in that file.
+- Each table is in a new order, so the row order does not show the source order.
+- One transaction covers all tables. Before the commit, the code checks the exact column list, the row counts, the patient links, and that no alias column holds a raw identity.
+- If a check fails, the transaction rolls back and the run stops with `CANDIDATE_INVALID`.
+
+**Publication**
+
+1. Delete the raw data. If Windows cannot delete it, stop.
+2. Write the audit.
+3. Take the lock on `publish.lock` alone. Wait up to 30 seconds for readers, then stop with `WORKSPACE_BUSY`.
+4. Move the candidate to `snapshots/`.
+5. Write `active.tmp`, flush it to the disk, and replace `active.json` with it in one step.
+6. Delete the older datasets. The lock proves that no reader uses them.
+
+Before step 5 ends, readers get the old dataset. After it, they get the new one.
+
+**The lock**
+
+- The lock is a SQLite transaction on an empty file. SQLite is part of Python, so the project needs no lock library.
+- Many readers can share the lock. A publisher needs it alone. The system frees the lock when a process stops.
+- SQLite gives no error for a read-only lock file, and then two publishers could run. The code makes a test change under the lock, so such a file stops the run.
+- On the test computer, Windows deleted a DuckDB file that was still open. For this reason, each reader must use `open_snapshot`.
+
+**Old runs**
+
+- Each run deletes its private folder, also after an error. A process that is killed cannot do this.
+- The next run deletes a `runs/run-*` folder that is older than 24 hours, has a `run.lock` file, and is not locked. It does not follow links.
+- The age comes from `run.lock`, because its folder looks new after each check of the lock.
+- If an old file cannot be deleted, the run gives a warning and continues. A later run tries again.
+- To delete on time while the program is closed, use a scheduled task of the operating system. Medsurance does not make one.
+- Audits stay until the user deletes them. Medsurance never deletes an audit.
+
+**Date shift**
+
+- `--date-shift` moves all dates of one patient by the same number of days, from -180 to 180 and never 0. The number comes from the key, in its own domain. It is not saved.
+- If a shifted date is outside the years 1 to 9999, the run stops. No date is clipped.
+- `dataset_meta.dates_shifted` shows if the option was on. It is off by default.
+- Stage 5 must still compare the cohort with and without the shift.
+
 ## 3. Raw source layout
 Observed headers; verify upon obtaining actual source. Required files and analytic fields:
 - patients.csv: Id, BIRTHDATE, DEATHDATE, SSN, DRIVERS, PASSPORT, PREFIX, FIRST, LAST, SUFFIX, MAIDEN, MARITAL, RACE, ETHNICITY, GENDER, BIRTHPLACE, ADDRESS, CITY, STATE, COUNTY, ZIP, LAT, LON, HEALTHCARE_EXPENSES, HEALTHCARE_COVERAGE.
@@ -74,14 +144,20 @@ Require official layout columns; optional = row value can be absent, not that ex
 ## 4. Published relational schema (logical contract)
 All tables private to engine. No patient-level endpoint. Types DATE/VARCHAR/INTEGER/DECIMAL; choose numeric precision after actual profile (e.g. DECIMAL(38,20) only if proven no threshold-changing rounding; reject unsupported precision rather than silently round). Use explicit nullability. Keys/constraints checked physically or via reliable integrity queries; required integrity is not optional performance work.
 
-| Table | Columns / constraints |
+This is the schema in `src/medsurance/storage/candidate.py`. Each alias must have 64 lowercase hexadecimal characters. Each date must be in the years 1 to 9999.
+
+| Table | Columns |
 |---|---|
-| patients | patient_id VARCHAR PK, birth_date DATE NOT NULL, death_date DATE NULL, name_alias VARCHAR NULL, address_alias VARCHAR NULL, ssn_alias VARCHAR NULL, drivers_alias VARCHAR NULL, passport_alias VARCHAR NULL, maiden_alias VARCHAR NULL (if retained); other unnecessary demographics omitted |
-| conditions | event_id BIGINT PK generated, patient_id VARCHAR NOT NULL FK, encounter_alias VARCHAR NULL, code VARCHAR NOT NULL, start_date DATE NOT NULL, stop_date DATE NULL, check stop_date >= start_date if present |
-| medications | event_id BIGINT PK, patient_id VARCHAR NOT NULL FK, encounter_alias VARCHAR NULL, payer_alias VARCHAR NULL, code VARCHAR NOT NULL, generic_name VARCHAR NOT NULL, start_date DATE NOT NULL, stop_date DATE NULL, age_at_start INTEGER NOT NULL nonnegative, stop >= start |
-| observations | event_id BIGINT PK, patient_id VARCHAR NOT NULL FK, encounter_alias VARCHAR NULL, code VARCHAR NOT NULL, observed_date DATE NOT NULL, value_type VARCHAR NOT NULL (numeric/text), value_numeric DECIMAL NULL, value_text VARCHAR NULL, unit_code VARCHAR NULL; exactly one value field for valid type, registry governs unit requirement |
-| dataset_meta | snapshot_id, schema_version, rules_version, normalization_version, date_shift_enabled, verification_state, created_at, non-identifying aggregate audit summary; internal fingerprint |
-| clinical_catalog (optional view or generated from approved registry) | clinical codes, generic ingredient labels, allowed units/operators; no patient rows or patient counts |
+| `patients` | `patient_id` (primary key), `name_alias`, `maiden_alias`, `address_alias`, `ssn_alias`, `drivers_alias`, `passport_alias`, `birth_date`, `death_date`, `death_recorded` |
+| `conditions` | `patient_id`, `encounter_alias`, `code`, `start_date`, `stop_date` |
+| `medications` | `patient_id`, `encounter_alias`, `payer_alias`, `code`, `generic_name`, `start_date`, `stop_date`, `age_at_start` |
+| `observations` | `patient_id`, `encounter_alias`, `code`, `observed_date`, `value_type`, `value_numeric`, `value_text`, `unit_code` |
+| `dataset_meta` | `snapshot_id`, `rule_version`, `dates_shifted`, `created_at` |
+
+- `death_recorded` is true when the source has a death date, also when the date is not readable. Then `death_date` is empty.
+- There is no `event_id`. No query needs it, and a number in source order would link a row to the source.
+- There is no foreign key. A query before the commit checks that each event has a patient.
+- The verification state is not saved here. Stage 5 decides how to record it.
 
 If a verified combination medication requires multiple ingredients, use private medication_ingredients(event_id, ingredient) relation and query EXISTS; do not blindly split brand/description. For MVP organizer source metformin is code 860975, verify all known code descriptions. Unknown codes are handled by explicit unmapped/quarantine rule; supported new codes only after reviewed mapping. For unit mapping, build minimal version-controlled registry from distinct actual code/unit pairs. Store code + canonical unit + verified conversion (affine formula if needed); no guess, no universal mass/mole conversion. All HbA1c rows previously observed in %. Do not normalize qualitative text into a number. Retain only reviewed non-identifying categorical values; exclude/quarantine unreviewed free text, audit affected rows. Do not persist original clinical free-text descriptions if not reviewed. Clinical codes remain taxonomy, not identifiers. Stable opaque aliases for direct ID/name/address values retained as required, including names/address and ID numbers; optional absent fields remain NULL; discard unnecessary geographic and financial fields. Namespace and identifier type domain separated; name/address aliases can scope to patient to reduce cross-patient linkage. No raw identity map in published DB. Full HMAC digest avoids truncation concerns; assert no collisions across distinct identities. Derive shift in separate HMAC domain (-180..-1,+1..+180); apply to birth/death/start/stop/observation date. No shift to original age.
 
@@ -162,7 +238,7 @@ Other rules:
 - The category list holds terms that at least two patients share. A new valid term is rejected until someone reviews it.
 - A number can have 18 digits before the decimal point and 20 after it. A longer number is rejected, not rounded.
 - Compare a result with a decimal threshold, not a floating-point one. A floating-point 5.7 is not exactly 5.7.
-- In `valid_patients`, `death_text` with no `death_date` means an unknown death date. Stage 3 must keep that difference.
+- In `valid_patients`, `death_text` with no `death_date` means an unknown death date. The published `death_recorded` column keeps that difference.
 
 ## 6. Controlled query model and SQL semantics
 One QuerySpec: optional diagnosis_code, medication (reviewed generic ingredient), minimum_age_at_first_medication (integer ≥0, bounded sane input), lab object {code, operator: gt/gte/eq/lt/lte, value numeric finite within supported precision, unit canonical}, lab_timing enum any_date/after_first_medication. At least one clinical filter; reject age without medication; timing after requires both medication+lab; AND across fields, same lab observation satisfies code/unit/value/time. No free SQL, OR/nested DSL, arbitrary dates, direct patient IDs, text filtering in MVP. Unknown unsupported code/unit/medication => safe validation error; catalog from reviewed mappings, not counts. Validate number precision and size, strict types, forbid extra fields, bound request size/time/concurrency within local practical limits.
