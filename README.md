@@ -35,7 +35,7 @@ flowchart LR
 
 ## Quick start
 
-You need Windows, Git and Python 3.12. Run these in PowerShell.
+You need Windows, Git and Python 3.12.4 or a later 3.12 version. Run these in PowerShell.
 
 ```powershell
 git clone https://github.com/AhmaadKaleeem/medsurance.git

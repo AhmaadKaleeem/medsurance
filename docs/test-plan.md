@@ -10,7 +10,7 @@ A second, separate program will also work out the main answer. If the two progra
 
 ## Document status
 
-All cases planned, not executed. Use pytest, tmp_path, FastAPI TestClient/httpx, standard-library reference. Generate small local fixtures from organizer data; do not commit source or derived patient data, only fixture generator code and assertions. Never use real patient data.
+Automated tests exist for the loading part of ING-01 to ING-05, with ING-04a to ING-04g. All other cases are planned, not executed. Use pytest, tmp_path, FastAPI TestClient/httpx, standard-library reference. Generate small local fixtures from organizer data; do not commit source or derived patient data, only fixture generator code and assertions. Never use real patient data.
 
 | ID | Input / condition | Expected assertion |
 |---|---|---|
@@ -18,6 +18,13 @@ All cases planned, not executed. Use pytest, tmp_path, FastAPI TestClient/httpx,
 | ING-02 | Missing file/header, duplicate headers | Fatal safe error, previous active snapshot unchanged |
 | ING-03 | Recoverable malformed row, multiple parser errors | One parse-failure disposition; private safe locator |
 | ING-04 | Unclosed quoting, unknown boundaries | Abort; no invented conservation |
+| ING-04a | Broken row after 32,000,000 bytes | One parse failure; every later row loads |
+| ING-04b | Large quoted values with lines that look like rows | Each value stays one value; no false row |
+| ING-04c | Surplus empty field | Parse failure; no value moves |
+| ING-04d | Loaded rows differ from the record check | Abort with `ROWS_NOT_CONSERVED` |
+| ING-04e | Blank lines outside and inside quotes | Count only the outside lines; byte offsets stay correct |
+| ING-04f | Folder named like `STATE=MA`; extra column names | No column is replaced; extra columns have neutral names |
+| ING-04g | Quotes in the header that span lines | Abort with `INVALID_HEADER`; no row hides in a column name |
 | ING-05 | Header-only patients / empty clinical table | No usable patient table abort; legitimate empty clinical table may produce suppressed count |
 | ING-06 | Exact raw duplicate | One retained, one removal audit |
 | ING-07 | Same calendar day distinct timestamps/readings | Preserve both |

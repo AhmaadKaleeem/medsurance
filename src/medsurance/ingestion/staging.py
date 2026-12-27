@@ -11,27 +11,24 @@ import duckdb
 from medsurance.ingestion.source import (
     SOURCE_COLUMNS,
     IngestionError,
+    RecordCheck,
+    check_records,
+    copy_without,
     hash_file,
     read_header,
 )
 
-RULE_VERSION = "1.0"
-
-# DuckDB finds the end of the row after these errors. After any other error,
-# such as an unclosed quote, it can skip later rows and not report them.
-RECOVERABLE_ERRORS = {
-    "TOO MANY COLUMNS",
-    "MISSING COLUMNS",
-    "INVALID ENCODING",
-}
+RULE_VERSION = "1.1"
 
 
 @dataclass(frozen=True)
 class TableSummary:
-    """The number of rows that loaded and failed in one source file."""
+    """The rows, blank lines and extra columns in one source file."""
 
     loaded: int
     failed: int
+    blank_lines: int = 0
+    extra_columns: int = 0
 
 
 def ingest(source: Path, workspace: Path) -> dict[str, TableSummary]:
@@ -42,14 +39,17 @@ def ingest(source: Path, workspace: Path) -> dict[str, TableSummary]:
     """
     source = source.resolve()
     workspace = workspace.resolve()
-    if workspace.is_relative_to(source):
+    if workspace.is_relative_to(source) or source.is_relative_to(workspace):
         raise IngestionError(
-            "WORKSPACE_IN_SOURCE", "The workspace is inside the source folder."
+            "FOLDERS_OVERLAP", "The source and the workspace must be separate folders."
         )
     paths = {table: source / f"{table}.csv" for table in SOURCE_COLUMNS}
     for path in paths.values():
         if not path.is_file():
             raise IngestionError("MISSING_FILE", f"{path.name} is missing.")
+
+    digests = {table: hash_file(path) for table, path in paths.items()}
+    headers = {table: read_header(path, table) for table, path in paths.items()}
 
     runs = workspace / "runs"
     runs.mkdir(parents=True, exist_ok=True)
@@ -63,62 +63,84 @@ def ingest(source: Path, workspace: Path) -> dict[str, TableSummary]:
         run_id = Path(run_folder).name
         connection.execute("SET temp_directory = ?", [run_folder])
         for table, path in paths.items():
-            digest = hash_file(path)
-            failures = load_table(connection, path, table)
-            if hash_file(path) != digest:
-                raise IngestionError(
-                    "SOURCE_CHANGED", f"{path.name} changed during the run."
-                )
-
-            loaded = connection.table(table).count("*").fetchall()[0][0]
-            summary[table] = TableSummary(loaded, len(failures))
+            check = load_table(
+                connection, path, table, headers[table], Path(run_folder)
+            )
+            summary[table] = TableSummary(
+                loaded=check.records - len(check.failures),
+                failed=len(check.failures),
+                blank_lines=check.blank_lines,
+                extra_columns=len(headers[table]) - len(SOURCE_COLUMNS[table]),
+            )
             audit += [
                 {
                     "run_id": run_id,
                     "source": path.name,
                     "locator_type": "byte_offset",
-                    "locator": offset,
+                    "locator": failure.start,
                     "disposition": "PARSE_FAILED",
-                    "reason_codes": reasons,
+                    "reason_codes": failure.reasons,
                     "rule_version": RULE_VERSION,
                 }
-                for offset, reasons in failures.items()
+                for failure in check.failures
             ]
 
         if summary["patients"].loaded == 0:
             raise IngestionError("NO_PATIENTS", "patients.csv has no usable row.")
+        # Check all files at the end, so a change to an early file is found too.
+        for table, path in paths.items():
+            if hash_file(path) != digests[table]:
+                raise IngestionError(
+                    "SOURCE_CHANGED", f"{path.name} changed during the run."
+                )
 
-    audits = workspace / "audits"
-    audits.mkdir(exist_ok=True)
-    (audits / f"{run_id}.jsonl").write_text(
+    # Mode 0o700 lets only the owner and administrators open the folder.
+    (workspace / "audits").mkdir(exist_ok=True)
+    audit_folder = workspace / "audits" / run_id
+    audit_folder.mkdir(mode=0o700)
+    (audit_folder / "ingestion.jsonl").write_text(
         "".join(f"{json.dumps(entry)}\n" for entry in audit), encoding="utf-8"
     )
     return summary
 
 
 def load_table(
-    connection: duckdb.DuckDBPyConnection, path: Path, table: str
-) -> dict[int, list[str]]:
-    """Load one CSV file as text and return the rows that failed.
-
-    Returns:
-        The reason codes of each failed row, by its byte offset in the file.
+    connection: duckdb.DuckDBPyConnection,
+    path: Path,
+    table: str,
+    header: list[str],
+    run_folder: Path,
+) -> RecordCheck:
+    """Load one CSV file as text, without the records that failed the check.
 
     Raises:
-        IngestionError: The header is wrong or the row limits are unknown.
+        IngestionError: The file is unreadable or a row is not accounted for.
     """
-    # The names below come from SOURCE_COLUMNS, so they are safe in the SQL.
-    file_columns = ", ".join(
-        f"'{column}': 'VARCHAR'" for column in read_header(path, table)
-    )
+    check = check_records(path, len(header))
+    csv_path = path
+    if check.failures:
+        # DuckDB then sees valid records only, so any DuckDB error stops the run.
+        csv_path = run_folder / f"{table}-valid.csv"
+        copy_without(path, check.failures, csv_path)
+
+    # DuckDB reads by position, so an extra column needs a place in the list.
+    # Its own name is untrusted text and must not reach the SQL.
+    names = [
+        column if column in SOURCE_COLUMNS[table] else f"extra_{position}"
+        for position, column in enumerate(header)
+    ]
+    extra_names = [name for name in names if name not in SOURCE_COLUMNS[table]]
+    file_columns = ", ".join(f"'{name}': 'VARCHAR'" for name in names)
     try:
-        # DuckDB reads by position and treats [ and * in a path as wildcards.
+        # The parallel reader can load a line inside a quoted value as a row.
+        # Partitioning would replace a column when a folder is named STATE=MA.
+        # DuckDB treats [ and * in a path as wildcards, so escape them.
         connection.execute(
             f"""
             CREATE TABLE {table} AS
             SELECT
                 row_number() OVER () AS record_number,
-                {", ".join(SOURCE_COLUMNS[table])}
+                {", ".join([*SOURCE_COLUMNS[table], *extra_names])}
             FROM read_csv(
                 ?,
                 columns = {{{file_columns}}},
@@ -127,38 +149,40 @@ def load_table(
                 delim = ',',
                 quote = '"',
                 escape = '"',
-                store_rejects = true
+                allow_quoted_nulls = false,
+                hive_partitioning = false,
+                parallel = false
             )
             """,
-            [glob.escape(str(path))],
+            [glob.escape(str(csv_path))],
         )
-        # The reject tables hold raw rows, so return only positions and types.
-        # With Windows line endings, DuckDB points at the line feed before the row.
-        rejects = connection.execute(
-            """
-            SELECT
-                line_byte_position - 1
-                    + coalesce(starts_with(csv_line, chr(10)), false)::INTEGER,
-                list_sort(list_distinct(list(error_type::VARCHAR)))
-            FROM reject_errors
-            GROUP BY ALL
-            ORDER BY ALL
-            """
-        ).fetchall()
-        connection.execute("DROP TABLE reject_errors")
-        connection.execute("DROP TABLE reject_scans")
+        if check.failures:
+            # Loaded rows are numbered 1, 2, 3. Give each its source position.
+            connection.execute(
+                f"""
+                UPDATE {table}
+                SET record_number = kept.source_number
+                FROM (
+                    SELECT
+                        source_number,
+                        row_number() OVER (ORDER BY source_number) AS loaded_number
+                    FROM range(1, ?) AS numbers(source_number)
+                    WHERE source_number NOT IN (SELECT unnest(?))
+                ) AS kept
+                WHERE {table}.record_number = kept.loaded_number
+                """,
+                [check.records + 1, [failure.number for failure in check.failures]],
+            )
     except duckdb.Error:
         # The DuckDB message can contain source values, so do not chain it.
         raise IngestionError(
-            "LOAD_FAILED", f"{path.name} could not be loaded into staging."
+            "LOAD_FAILED",
+            f"{path.name} could not be loaded. Check its line endings and disk space.",
         ) from None
 
-    if any(set(errors) - RECOVERABLE_ERRORS for _, errors in rejects):
+    loaded = connection.table(table).count("*").fetchall()[0][0]
+    if check.records != loaded + len(check.failures):
         raise IngestionError(
-            "AMBIGUOUS_ROWS",
-            f"{path.name} has a row with no clear end, such as an open quote.",
+            "ROWS_NOT_CONSERVED", f"{path.name} has rows that are not accounted for."
         )
-    return {
-        offset: [error.replace(" ", "_") for error in errors]
-        for offset, errors in rejects
-    }
+    return check

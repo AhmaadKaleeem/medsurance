@@ -85,6 +85,27 @@ Profile of the supplied files, before any cleaning: 70 of 371,210 medication row
 
 Dataset previously profiled: 3,539 patients; 35,874 conditions; 371,210 medications; 1,480,409 observations; 1,249 exact observation duplicates. These are reference observations only, not finished product measurements, and must never be hardcoded.
 
+### ADR-04 refinement: record check and row conservation (28 December 2026)
+
+A review found five loading errors. With DuckDB 2.0.1, a large file could lose rows or gain false rows, and the run still reported success. DuckDB is no longer the only reader that decides where a record ends.
+
+Order of work: a strict streaming check, the DuckDB load, then the conservation gate.
+
+- **Supported CSV form:** UTF-8 and comma separators. Each file uses LF or CRLF line ends, not both. A column name has no line break. A quoted value starts and ends next to its separator. Two quotes inside it mean one quote. A quote inside a plain value is text.
+- **Record check:** Python's strict `csv` reader finds each record, its byte range and its field count. It does not count quote characters.
+- **Failed record:** a record with too few fields, too many fields or bad UTF-8 is a parse failure. This includes a surplus empty field. No value moves, and no value is cut.
+- **Stop:** the run stops when a record end is not certain. Examples are an open quote, text after a closing quote, and a space before an opening quote in a record. Mixed line ends and a value over 2,000,000 characters also stop the run. DuckDB can also stop at a line of about that size.
+- **Known limit:** two stray quotes can form one valid quoted value that holds several lines. The CSV form cannot show that this is an error, and both readers agree. The rows inside that value do not load as records. Stage 2 validation can reject such a value only if it breaks a rule.
+- **Load:** DuckDB reads only records that passed. If a file has failed records, DuckDB reads a private temporary copy without them. The source file does not change.
+- **Settings:** `parallel = false` and `hive_partitioning = false`, on the pinned version `2.0.1`. Check the loader again before a version change.
+- **Gate:** `Logical input records = Loaded records + Parse failures`, for each file. If the totals differ, the run stops with `ROWS_NOT_CONSERVED`.
+- **Blank line:** a blank line outside quotes is not a record. The run counts it separately. A line of commas only is a record.
+- **Record number:** the position of a record among all records in its file, from 1. Failed records also use a number. The header and blank lines do not. A parse failure is located by its byte offset.
+- **Extra columns:** private staging keeps them as `extra_<position>`, so Stage 2 can find exact duplicates on all source columns. The published store never holds them.
+- **Folders:** the source and the workspace must not contain each other. The run checks all four fingerprints again at the end.
+
+Cost: one more pass over each file, and more memory because DuckDB reads without parallel work. See [benchmarks](benchmarks.md).
+
 ## Original feature — Cohort Correctness Certificate (selected scope)
 
 Machine-readable evidence: dataset fingerprint (internal/public only if appropriate), schema and rule/query versions, conservation, integrity checks, independent reference membership comparison and privacy decision. Report verification only if it actually ran and passed. A suppressed result must never leak via certificate, logs, hashes of memberships, diagnostics or exports. Date shifting is an official optional bonus, subject to time and invariance tests.
