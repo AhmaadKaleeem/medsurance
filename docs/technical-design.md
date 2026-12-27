@@ -45,7 +45,7 @@ workspace/
   publish.lock
   runs/<run-id>/             # raw stage, copy without failed records, temp/spill, private audit
   snapshots/<snapshot-id>.duckdb
-  audits/<run-id>/ingestion.jsonl  # sanitized row disposition errors, restricted
+  audits/<run-id>/ingestion.jsonl  # row status and reasons of removed or flagged rows, restricted
 ```
 **Why Python 3.12.4 is the minimum:** from this version, `os.mkdir` with mode `0o700` restricts a new folder on Windows. Only the owner, administrators and the system can open it. Each run folder and each `audits/<run-id>/` folder uses this mode. An older version ignores the mode on Windows, and the folder takes the access rights of its parent. The mode does not change folders or files that exist already.
 
@@ -72,7 +72,7 @@ Observed headers; verify upon obtaining actual source. Required files and analyt
 Require official layout columns; optional = row value can be absent, not that expected header is necessarily absent. Keep raw codes as strings; never infer numbers for identifiers. Patient ID and DOB required; conflicts for duplicate IDs after raw dedup abort rather than choosing a winner. Required event patient, code, date; medication mapping and lab type/value/unit per policy. STOP/DEATHDATE/encounter/indication optional. Date before birth or end before start rejects; flag event after death with explicit rule. Reject missing critical values, invalid numeric/NaN/Inf, impossible date. Accept null quantitative unit only where registry explicitly says unitless, never infer %; textual and quantitative values separate. Validate full date/time syntax with a deterministic documented supported grammar (actual source timestamps ISO-like); extract literal date prefix only after validation. Original age uses birthday test (Feb 29 birthdays reach new age March 1 in nonleap years; chosen convention, test it; not clinical/legal advice). No approximate year/days formula.
 
 ## 4. Published relational schema (logical contract)
-All tables private to engine. No patient-level endpoint. Types DATE/VARCHAR/INTEGER/DECIMAL; choose numeric precision after actual profile (e.g. DECIMAL(24,10) only if proven no threshold-changing rounding; reject unsupported precision rather than silently round). Use explicit nullability. Keys/constraints checked physically or via reliable integrity queries; required integrity is not optional performance work.
+All tables private to engine. No patient-level endpoint. Types DATE/VARCHAR/INTEGER/DECIMAL; choose numeric precision after actual profile (e.g. DECIMAL(38,20) only if proven no threshold-changing rounding; reject unsupported precision rather than silently round). Use explicit nullability. Keys/constraints checked physically or via reliable integrity queries; required integrity is not optional performance work.
 
 | Table | Columns / constraints |
 |---|---|
@@ -86,7 +86,83 @@ All tables private to engine. No patient-level endpoint. Types DATE/VARCHAR/INTE
 If a verified combination medication requires multiple ingredients, use private medication_ingredients(event_id, ingredient) relation and query EXISTS; do not blindly split brand/description. For MVP organizer source metformin is code 860975, verify all known code descriptions. Unknown codes are handled by explicit unmapped/quarantine rule; supported new codes only after reviewed mapping. For unit mapping, build minimal version-controlled registry from distinct actual code/unit pairs. Store code + canonical unit + verified conversion (affine formula if needed); no guess, no universal mass/mole conversion. All HbA1c rows previously observed in %. Do not normalize qualitative text into a number. Retain only reviewed non-identifying categorical values; exclude/quarantine unreviewed free text, audit affected rows. Do not persist original clinical free-text descriptions if not reviewed. Clinical codes remain taxonomy, not identifiers. Stable opaque aliases for direct ID/name/address values retained as required, including names/address and ID numbers; optional absent fields remain NULL; discard unnecessary geographic and financial fields. Namespace and identifier type domain separated; name/address aliases can scope to patient to reduce cross-patient linkage. No raw identity map in published DB. Full HMAC digest avoids truncation concerns; assert no collisions across distinct identities. Derive shift in separate HMAC domain (-180..-1,+1..+180); apply to birth/death/start/stop/observation date. No shift to original age.
 
 ## 5. Audit
-Private sanitized event: {run_id, source_basename, locator_type, locator, disposition, reason_codes[]} (example shape, no raw values, no patient ID). Parser location may be byte/line when logical record unavailable; fail ambiguous files. Input = accepted + rejected + duplicate + parse_failed; reasons may overlap but dispositions cannot. Public summary by source and rule, no raw records or small *cohort* count. Requirement is row impact counts, not disclosure of individual records; do not break suppression by metadata. Full sanitized row audit available only to local data operator, not researcher API; source locator is potentially linkable, not public. Never emit source paths, input snippets, raw exception values, secrets, memberships or patient pseudonyms. Audit provenance and purge raw error payloads.
+Private sanitized event: {run_id, source_basename, locator_type, locator, row_status, reason_codes[]} (example shape, no raw values, no patient ID). Parser location may be byte/line when logical record unavailable; fail ambiguous files. Input = accepted + rejected + duplicate + parse_failed; reasons may overlap but row statuses cannot. Public summary by source and rule, no raw records or small *cohort* count. Requirement is row impact counts, not disclosure of individual records; do not break suppression by metadata. Full sanitized row audit available only to local data operator, not researcher API; source locator is potentially linkable, not public. Never emit source paths, input snippets, raw exception values, secrets, memberships or patient pseudonyms. Audit provenance and purge raw error payloads.
+
+### Normalization decisions (Stage 2)
+
+To normalize is to write the same thing in the same way each time. Ahmad approved these rules on 28 December 2026. The full lists are in `src/medsurance/validation/catalog.py`.
+
+| Topic | Decision | Reason |
+|---|---|---|
+| Drug names | All 161 codes in the source have a generic name | Each code was compared with RxNorm, the public drug list of the US National Library of Medicine |
+| Brand-only texts | 16 codes, 1,431 rows, get their name from RxNorm | The source text names no ingredient, but the code does |
+| Code and text differ | Reject with `DRUG_CONFLICT` | One of the two is wrong, and the row does not show which |
+| Code `833036` | 175 rows rejected with `DRUG_CONFLICT` | The text says captopril. RxNorm says acetaminophen and hydrocodone |
+| Unlisted code, exact reviewed text | Keep the name, with `DRUG_MATCHED_BY_NAME` | The whole text was reviewed, not one word in it |
+| Any other drug | Reject with `UNMAPPED_DRUG` | The table needs a generic name, and we do not guess |
+| Enzyme tests `1742-6`, `1920-8`, `6768-6` | Keep `U/L`; reject 30 rows in `[iU]/L` | UCUM, the standard list of units, gives `[iU]` no conversion to `U` |
+| Kidney test `33914-3` (eGFR) | Keep `mL/min/{1.73_m2}`; reject 14,640 rows in `mL/min` | `mL/min` is not adjusted for body size, and the source has no value to adjust it with |
+| Globulin `10834-0` | Keep `g/dL`; reject 12,773 rows in `g/L` with `SUSPECTED_UNIT_MISMATCH` | The label does not fit the values, and we cannot verify it |
+| Total protein `2885-2` | Reject 12,773 rows above 20 `g/dL` with `IMPLAUSIBLE_VALUE` | The values fit `g/L`, not their label |
+| HbA1c `4548-4` | Reject a value at or below 0 or above 100; no row in this source | It is a percentage |
+| Text results | Keep only the listed categories; reject 2,148 rows | Free text, such as an ECG report, can identify a person |
+| Death date that is not readable | Keep the patient, with `INVALID_DEATH_DATE` | The date is optional. Unknown does not mean alive |
+
+The 16 brand-only codes:
+
+| Code | Source text | Generic name | Rows |
+|---|---|---|---:|
+| `757594` | Jolivette 28 Day Pack | norethindrone | 203 |
+| `748962` | Camila 28 Day Pack | norethindrone | 154 |
+| `978950` | Natazia 28 Day Pack | dienogest / estradiol | 137 |
+| `748856` | Yaz 28 Day Pack | drospirenone / ethinyl estradiol | 130 |
+| `748879` | Levora 0.15/30 28 Day Pack | ethinyl estradiol / levonorgestrel | 128 |
+| `749762` | Seasonique 91 Day Pack | ethinyl estradiol / levonorgestrel | 123 |
+| `751905` | Trinessa 28 Day Pack | ethinyl estradiol / norgestimate | 122 |
+| `831533` | Errin 28 Day Pack | norethindrone | 120 |
+| `807283` | Mirena 52 MG Intrauterine System | levonorgestrel | 109 |
+| `1367439` | NuvaRing 0.12/0.015 MG per 24HR 21 Day Vaginal Ring | ethinyl estradiol / etonogestrel | 77 |
+| `1856546` | Kyleena 19.5 MG Intrauterine System | levonorgestrel | 30 |
+| `749882` | Norinyl 1+50 28 Day Pack | mestranol / norethindrone | 27 |
+| `749785` | Ortho Tri-Cyclen 28 Day Pack | ethinyl estradiol / norgestimate | 26 |
+| `1605257` | Liletta 52 MG Intrauterine System | levonorgestrel | 26 |
+| `1946840` | Verzenio 100 MG Oral Tablet | abemaciclib | 12 |
+| `1359133` | Estrostep Fe 28 Day Pack | ethinyl estradiol / ferrous fumarate / norethindrone | 7 |
+
+**Globulin and total protein.** 1 g/dL equals 10 g/L, so the two units normally convert. Here the doubt is the source label, so a conversion could make a wrong value look right.
+
+| Test | Source unit | Rows | Lowest | Median | Highest |
+|---|---|---:|---:|---:|---:|
+| Globulin | `g/L` | 12,773 | 2.0 | 2.7 | 3.5 |
+| Globulin | `g/dL` | 10 | 2.4 | 3.3 | 4.0 |
+| Total protein, 60 or more | `g/dL` | 12,773 | 60.0 | not measured | 80.0 |
+| Total protein, below 20 | `g/dL` | 1,811 | 6.0 | not measured | 8.5 |
+
+- MedlinePlus gives a normal total protein of 6.5 to 8.1 g/dL, or 65 to 81 g/L. The large values fit `g/L`, not their label.
+- 20 g/dL is a quality limit for this dataset. It is not a medical reference limit. No value in the source is between 8.5 and 60.
+- The pipeline never divides these values by ten and never changes their label.
+- Neither test is part of the research question.
+
+**How the names and units were checked.** The check ran on 28 December 2026.
+
+| Source | What was checked | What it does not prove |
+|---|---|---|
+| [RxNorm](https://rxnav.nlm.nih.gov/), through its public service | The ingredients of all 161 drug codes. All agree with our list, except for spelling and word order in three names | That a source row has the right code, strength or patient |
+| [UCUM](https://ucum.org/), the unit definition file | `U` is a fixed enzyme amount. `[iU]` is an arbitrary unit without a conversion | That the laboratory meant the unit that it wrote |
+| [MedlinePlus](https://medlineplus.gov/ency/article/003483.htm) | The normal range of total protein | A limit for sick patients. No official globulin range was found |
+
+- Only drug codes went to RxNorm. No patient record, date or ID was sent.
+- The lists are fixed in the code. The pipeline does not call these services when it runs.
+- A code that is new or changed after this date needs a new review.
+
+Other rules:
+
+- There is no earliest birth year and no limit at today's date. A wrong year, such as 0001 or 2999, passes if the dates are in order. This is a known limit.
+- The drug text check finds a second drug after a slash, but not after "and". The code still gives the name.
+- The category list holds terms that at least two patients share. A new valid term is rejected until someone reviews it.
+- A number can have 18 digits before the decimal point and 20 after it. A longer number is rejected, not rounded.
+- Compare a result with a decimal threshold, not a floating-point one. A floating-point 5.7 is not exactly 5.7.
+- In `valid_patients`, `death_text` with no `death_date` means an unknown death date. Stage 3 must keep that difference.
 
 ## 6. Controlled query model and SQL semantics
 One QuerySpec: optional diagnosis_code, medication (reviewed generic ingredient), minimum_age_at_first_medication (integer ≥0, bounded sane input), lab object {code, operator: gt/gte/eq/lt/lte, value numeric finite within supported precision, unit canonical}, lab_timing enum any_date/after_first_medication. At least one clinical filter; reject age without medication; timing after requires both medication+lab; AND across fields, same lab observation satisfies code/unit/value/time. No free SQL, OR/nested DSL, arbitrary dates, direct patient IDs, text filtering in MVP. Unknown unsupported code/unit/medication => safe validation error; catalog from reviewed mappings, not counts. Validate number precision and size, strict types, forbid extra fields, bound request size/time/concurrency within local practical limits.

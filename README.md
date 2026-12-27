@@ -28,7 +28,7 @@ flowchart LR
 | Stage | What it does | Status |
 |:---|:---|:---:|
 | **Load** | Reads four data files and records every broken row | Ready |
-| **Check** | Removes repeated rows and rejects impossible ones, with a reason | Next |
+| **Check** | Removes repeated rows and rejects impossible ones, with a reason | In review |
 | **Protect** | Replaces names, addresses and ID numbers with made up IDs | Planned |
 | **Publish** | Switches to new data only when every check passes | Planned |
 | **Answer** | Returns a count, or hides it when fewer than 10 patients match | Planned |

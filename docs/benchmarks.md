@@ -2,13 +2,58 @@
 
 ## In plain words
 
-This page records how long Medsurance takes and how much memory it uses. Only the loading stage exists today, so only loading has results. The numbers come from one laptop and a few runs. They show the size of the cost, not a guaranteed speed.
+This page records how long Medsurance takes and how much memory it uses. Loading and checking exist today, so only they have results. The numbers come from one laptop and a few runs. They show the size of the cost, not a guaranteed speed.
+
+## Stage 2: load and check
+
+Measured on 28 December 2026. This is the current result. It covers the full command: load, remove repeated rows, check the rules and normalize the values.
+
+| Measure | Result | Runs |
+|---|---|---:|
+| Time for the full command | 17.96 s, 18.29 s, 18.68 s (median 18.29 s) | 3 |
+| Peak process memory (RSS) | 768 MB, 769 MB, 767 MB | 3 |
+| Peak size of temporary files | 297 MB, 272 MB, 296 MB | 3 |
+
+RSS (resident set size) is the physical memory that the process holds. Time and memory come from the same runs. The time is the one that the command prints, so it leaves out Python startup. Other programs were open.
+
+In one separate run, checking the four tables took about 7 of 28 seconds. That run came before the review changes.
+
+| File | Loaded | Accepted | Rejected | Repeated rows removed | Failed to load |
+|---|---:|---:|---:|---:|---:|
+| `patients.csv` | 3,539 | 3,539 | 0 | 0 | 0 |
+| `conditions.csv` | 35,874 | 35,874 | 0 | 0 | 0 |
+| `medications.csv` | 371,210 | 370,965 | 245 | 0 | 0 |
+| `observations.csv` | 1,480,409 | 1,436,796 | 42,364 | 1,249 | 0 |
+| Total | 1,891,032 | 1,847,174 | 42,609 | 1,249 | 0 |
+
+Accepted, rejected, repeated and failed rows add up to the input for each file.
+
+| Rule | Rows | Effect |
+|---|---:|---|
+| `NEGATIVE_DURATION`: a medication stops before it starts | 70 | Rejected |
+| `DRUG_CONFLICT`: the code and the text name different drugs | 175 | Rejected |
+| `SUSPECTED_UNIT_MISMATCH`: globulin in `g/L` | 12,773 | Rejected |
+| `IMPLAUSIBLE_VALUE`: total protein above 20 `g/dL` | 12,773 | Rejected |
+| `UNSUPPORTED_UNIT`: no safe conversion | 14,670 | Rejected |
+| `UNREVIEWED_TEXT`: ECG reports and unlisted text | 2,148 | Rejected |
+| `AFTER_DEATH`: event after the death date | 2,178 | Kept |
+
+A second program in plain Python applied the same rules again. It found 0 differences in 1,891,032 rows. It uses the same drug, unit and category lists, so it does not prove that the lists are right.
+
+The base is commit `ba8f70c` with uncommitted changes, in these files:
+
+| File | Blob |
+|---|---|
+| `src/medsurance/cli.py` | `00755de` |
+| `src/medsurance/ingestion/staging.py` | `13f83cb` |
+| `src/medsurance/validation/checks.py` | `ab925e5` |
+| `src/medsurance/validation/catalog.py` | `53aa7e3` |
+
+The first version of these rules rejected 16,868 rows. The review rejected 25,741 more: 12,773 globulin, 12,773 total protein, 175 drug conflicts and 30 enzyme results, less 10 globulin rows that are now accepted.
 
 ## Stage 1 after the loading fixes
 
-RSS (resident set size) is the physical memory that the process holds.
-
-Measured on 28 December 2026. The [ADR-04 refinement](ADR.md) explains the fixes. This is the current result.
+Measured on 28 December 2026. The [ADR-04 refinement](ADR.md) explains the fixes. Stage 2 now includes this work.
 
 | Measure | Result | Runs |
 |---|---|---:|
@@ -70,11 +115,11 @@ These are proposed goals from the [product requirements](PRD.md). They are not r
 |---|---|---|
 | Mean time for an HTTP query | Below 300 ms | Not yet, the query stage does not exist |
 | 95th percentile time for an HTTP query | Below 1 s | Not yet, the query stage does not exist |
-| Loading time | No goal set | See Stage 1 |
+| Loading and checking time | No goal set | See Stage 2 |
 
 ## Method
 
-The environment, command and limits apply to both Stage 1 sections. The code revision, memory and temporary file details describe the earlier version.
+The environment, command and limits apply to all sections, except where a section says otherwise. The code revision, memory and temporary file details describe the earlier version.
 
 ### Environment
 

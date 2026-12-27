@@ -55,7 +55,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     except IngestionError as error:
         print(f"Error {error.code}: {error}", file=sys.stderr)
         return 1
-    except (OSError, duckdb.Error):
+    except duckdb.Error:
+        # The original message can contain a source value, so do not show it.
+        print(
+            "Error DATABASE: The database step failed. "
+            "Check the free disk space and memory, then run again.",
+            file=sys.stderr,
+        )
+        return 1
+    except OSError:
         # The original message can contain a path, so do not show it.
         print(
             "Error FILE_ACCESS: Check that both folders exist and allow access.",
@@ -73,8 +81,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         if rows.blank_lines:
             line += f", {rows.blank_lines} blank line(s)"
         print(line)
-    loaded = sum(rows.loaded for rows in summary.values())
-    failed = sum(rows.failed for rows in summary.values())
-    print(f"Total: {loaded} loaded, {failed} failed in {seconds:.2f} seconds")
-    print("This is a raw load. No row has been checked or cleaned.")
+        outcome = rows.outcome
+        print(
+            f"  {outcome.accepted} accepted, {outcome.rejected} rejected, "
+            f"{outcome.duplicates} duplicate(s) removed"
+        )
+        for reason, count in outcome.reasons.items():
+            print(f"  {reason}: {count}")
+        for warning, count in outcome.warnings.items():
+            print(f"  {warning}: {count} (kept)")
+        # A row that did not load could hold anything, so it needs a review too.
+        needs_review = outcome.needs_review + rows.failed
+        if needs_review:
+            print(
+                f"  Review {needs_review} record(s) "
+                "that could change the research answer."
+            )
+    outcomes = [rows.outcome for rows in summary.values()]
+    print(
+        f"Total: {sum(rows.loaded for rows in summary.values())} loaded, "
+        f"{sum(rows.failed for rows in summary.values())} failed, "
+        f"{sum(outcome.accepted for outcome in outcomes)} accepted, "
+        f"{sum(outcome.rejected for outcome in outcomes)} rejected, "
+        f"{sum(outcome.duplicates for outcome in outcomes)} duplicate(s) removed "
+        f"in {seconds:.2f} seconds"
+    )
+    print("The records are checked. No dataset is published yet.")
     return 0

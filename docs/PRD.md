@@ -29,7 +29,7 @@ Earlier exploration: patients 3,539, conditions 35,874, medications 371,210, obs
 |---|---|---|
 | FR-01 | CLI accepts folder containing four named CSVs, same layout different patients | One command loads fresh derived fixture and actual source; no embedded patient IDs or counts |
 | FR-02 | All four tables in one private DuckDB store | Schema checks, no orphan retained clinical rows, immutable source folder |
-| FR-03 | Deterministic validation and per-row disposition | Each recoverable input record accounted for; safe reason/locator per rejected/removed row; fatal ambiguity aborts |
+| FR-03 | Deterministic validation and row status | Each recoverable input record accounted for; safe reason/locator per rejected/removed row; fatal ambiguity aborts |
 | FR-04 | Date, medication and observation unit normalization | Real source mappings reviewed; no unsupported conversions assumed; date and repeated-event boundary tests pass |
 | FR-05 | Stable aliases for retained names, addresses and ID numbers; no identifying outputs | Consistent patient cross-table joins, key outside repo, direct identifier and text leakage tests pass |
 | FR-06 | Controlled aggregate API | Diagnosis-only, drug-only, lab-only and combined official question work; typed request and bound SQL; same service for CLI |

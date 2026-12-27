@@ -17,22 +17,24 @@ from medsurance.ingestion.source import (
     hash_file,
     read_header,
 )
+from medsurance.validation.checks import Outcome, validate
 
-RULE_VERSION = "1.1"
+RULE_VERSION = "2.2"
 
 
 @dataclass(frozen=True)
 class TableSummary:
-    """The rows, blank lines and extra columns in one source file."""
+    """The records, blank lines and extra columns in one source file."""
 
     loaded: int
     failed: int
+    outcome: Outcome
     blank_lines: int = 0
     extra_columns: int = 0
 
 
 def ingest(source: Path, workspace: Path) -> dict[str, TableSummary]:
-    """Load a source folder into staging, write the audit and delete staging.
+    """Load and validate a source folder, write the audit and delete staging.
 
     Raises:
         IngestionError: The source or the workspace is not usable.
@@ -53,7 +55,7 @@ def ingest(source: Path, workspace: Path) -> dict[str, TableSummary]:
 
     runs = workspace / "runs"
     runs.mkdir(parents=True, exist_ok=True)
-    summary = {}
+    checks = {}
     audit = []
     # The connection closes first, so Windows can delete the folder.
     with (
@@ -63,14 +65,8 @@ def ingest(source: Path, workspace: Path) -> dict[str, TableSummary]:
         run_id = Path(run_folder).name
         connection.execute("SET temp_directory = ?", [run_folder])
         for table, path in paths.items():
-            check = load_table(
+            checks[table] = load_table(
                 connection, path, table, headers[table], Path(run_folder)
-            )
-            summary[table] = TableSummary(
-                loaded=check.records - len(check.failures),
-                failed=len(check.failures),
-                blank_lines=check.blank_lines,
-                extra_columns=len(headers[table]) - len(SOURCE_COLUMNS[table]),
             )
             audit += [
                 {
@@ -78,15 +74,40 @@ def ingest(source: Path, workspace: Path) -> dict[str, TableSummary]:
                     "source": path.name,
                     "locator_type": "byte_offset",
                     "locator": failure.start,
-                    "disposition": "PARSE_FAILED",
+                    "row_status": "PARSE_FAILED",
                     "reason_codes": failure.reasons,
                     "rule_version": RULE_VERSION,
                 }
-                for failure in check.failures
+                for failure in checks[table].failures
             ]
 
-        if summary["patients"].loaded == 0:
-            raise IngestionError("NO_PATIENTS", "patients.csv has no usable row.")
+        outcomes = validate(connection)
+        for table, path in paths.items():
+            audit += [
+                {
+                    "run_id": run_id,
+                    "source": path.name,
+                    "locator_type": "record_number",
+                    "locator": number,
+                    "row_status": row_status,
+                    "reason_codes": reasons,
+                    "rule_version": RULE_VERSION,
+                }
+                for number, row_status, reasons in connection.execute(
+                    f"""
+                    SELECT
+                        record_number,
+                        row_status,
+                        CASE
+                            WHEN row_status = 'ACCEPTED' THEN warning_codes
+                            ELSE reason_codes
+                        END AS codes
+                    FROM {table}_checked
+                    WHERE len(codes) > 0
+                    ORDER BY record_number
+                    """
+                ).fetchall()
+            ]
         # Check all files at the end, so a change to an early file is found too.
         for table, path in paths.items():
             if hash_file(path) != digests[table]:
@@ -101,7 +122,16 @@ def ingest(source: Path, workspace: Path) -> dict[str, TableSummary]:
     (audit_folder / "ingestion.jsonl").write_text(
         "".join(f"{json.dumps(entry)}\n" for entry in audit), encoding="utf-8"
     )
-    return summary
+    return {
+        table: TableSummary(
+            loaded=check.records - len(check.failures),
+            failed=len(check.failures),
+            outcome=outcomes[table],
+            blank_lines=check.blank_lines,
+            extra_columns=len(headers[table]) - len(SOURCE_COLUMNS[table]),
+        )
+        for table, check in checks.items()
+    }
 
 
 def load_table(

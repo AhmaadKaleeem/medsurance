@@ -10,13 +10,13 @@ A second, separate program will also work out the main answer. If the two progra
 
 ## Document status
 
-Automated tests exist for the loading part of ING-01 to ING-05, with ING-04a to ING-04g. All other cases are planned, not executed. Use pytest, tmp_path, FastAPI TestClient/httpx, standard-library reference. Generate small local fixtures from organizer data; do not commit source or derived patient data, only fixture generator code and assertions. Never use real patient data.
+Automated tests exist for the loading part of ING-01 to ING-05, with ING-04a to ING-04g. They also exist for ING-06 to ING-17. The run reports a rejected metformin row (ING-12e), but the verification part of that case does not exist yet. All other cases are planned, not executed. Use pytest, tmp_path, FastAPI TestClient/httpx, standard-library reference. Generate small local fixtures from organizer data; do not commit source or derived patient data, only fixture generator code and assertions. Never use real patient data.
 
 | ID | Input / condition | Expected assertion |
 |---|---|---|
 | ING-01 | Valid four CSVs, reordered headers | Load by names; source hashes unchanged |
 | ING-02 | Missing file/header, duplicate headers | Fatal safe error, previous active snapshot unchanged |
-| ING-03 | Recoverable malformed row, multiple parser errors | One parse-failure disposition; private safe locator |
+| ING-03 | Recoverable malformed row, multiple parser errors | One `PARSE_FAILED` row status; private safe locator |
 | ING-04 | Unclosed quoting, unknown boundaries | Abort; no invented conservation |
 | ING-04a | Broken row after 32,000,000 bytes | One parse failure; every later row loads |
 | ING-04b | Large quoted values with lines that look like rows | Each value stays one value; no false row |
@@ -30,19 +30,23 @@ Automated tests exist for the loading part of ING-01 to ING-05, with ING-04a to 
 | ING-07 | Same calendar day distinct timestamps/readings | Preserve both |
 | ING-08 | Missing STOP, encounter, indication | Retain eligible record |
 | ING-09 | Missing required ID, code, start, DOB | Reject |
+| ING-09a | Death date that is not readable | Keep the patient; date unknown; warn |
 | ING-10 | Orphan reference | Reject and audit |
 | ING-11 | Conflicting patient IDs after exact dedup | Abort candidate |
 | ING-12 | Impossible date, event before birth, end before start | Reject |
 | ING-12a | Stop before start: another day, and same day at an earlier time | Reject both with `NEGATIVE_DURATION`; check runs before dates are shortened |
 | ING-12b | Stop equals start; stop blank | Accept both |
 | ING-12c | Timezone offsets: times in order but written dates reversed, and the opposite case | Reject both; no date is changed |
-| ING-12d | Audit entry for a rejected row | Only run ID, file, record number, disposition, reason code, rule version |
+| ING-12d | Audit entry for a rejected row | Only run ID, file, record number, row status, reason code, rule version |
 | ING-12e | Rejected metformin row | Run reports it; verification does not pass until reviewed |
 | ING-13 | Event after death | Documented warning/investigation |
 | ING-14 | Valid numeric/text; NaN, Inf, invalid numeric | Correct types; invalid rejects |
+| ING-14a | Values just below, at and just above 5.7 | Exact comparison; a 21st decimal place rejects |
+| ING-14b | HbA1c at 0 and 100, total protein at 20, each with the smallest step beside it | Reject impossible values; flag rejected HbA1c |
 | ING-15 | Verified convertible / unknown incompatible / missing required units | Verified conversion only; unknown quarantine |
-| ING-16 | Known/unmapped/combination medication | Reviewed mapping; no guessed ingredients |
-| ING-17 | All dispositions | Input=accepted+rejected+duplicate+parse-failed per source |
+| ING-16 | Known, brand-only, unlisted, combination and conflicting medication | Reviewed code or exact text; reject the rest |
+| ING-16a | Rejected drug that could be metformin, such as a brand name | Reject and flag; the text never gives the name |
+| ING-17 | Every row status | Input=accepted+rejected+duplicate+parse-failed per source |
 | ING-18 | New same-layout derived dataset | Computed correct result, no embedded answer or IDs |
 | Q-01 | First metformin 17, repeat at 18, later high lab | Excluded |
 | Q-02 | Exactly 18 vs one day before birthday | Eligible vs excluded if other criteria pass |

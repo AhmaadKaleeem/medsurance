@@ -45,7 +45,7 @@ Delete transient raw staging/candidate artifacts immediately when finished or fa
 
 ## ADR-04 — Hybrid deterministic validation (approved, including owner audit)
 
-Reject scientifically invalid critical fields; preserve legitimate optional missing values; normalize only with verified deterministic rules. Conflicting patient identities or unrecoverable schema/parse errors abort the candidate. Recoverable row failures are logged and excluded. Exact raw duplicates are removed before date truncation; separate real events remain distinct. Maintain a mutually exclusive disposition for every recoverable source record:
+Reject scientifically invalid critical fields; preserve legitimate optional missing values; normalize only with verified deterministic rules. Conflicting patient identities or unrecoverable schema/parse errors abort the candidate. Recoverable row failures are logged and excluded. Exact raw duplicates are removed before date truncation; separate real events remain distinct. Maintain a mutually exclusive row status (`row_status`) for every recoverable source record:
 Input = Accepted + Rejected + ExactDuplicates + ParseFailures.
 Deduplicate parser errors by recoverable logical record/location; count reasons separately. If malformed quoting makes boundaries ambiguous, fail the file/run rather than fabricate a conservation total.
 
@@ -76,7 +76,7 @@ Order of work: raw staging, exact duplicate removal, full timestamp check, time 
 - Compare full timestamps, with their timezone offsets. If either value has no time, compare calendar dates.
 - Also reject the row if its written calendar dates run backwards, even when the offsets put the times in order.
 - Never swap, repair or invent a date.
-- An audit entry holds only the run ID, source file, record number, disposition, reason code and rule version. It holds no patient ID, date or source value.
+- An audit entry holds only the run ID, source file, record number, row status (`row_status`), reason code and rule version. It holds no patient ID, date or source value.
 - Rejected raw rows exist only in private temporary staging. There is no dead letter queue and no permanent store of raw rejects.
 - There is no percentage limit for rejected rows. One rejected row can change the answer.
 - If a rejected row could affect the research question, such as a metformin row, the run reports it and verification cannot pass until it is reviewed.
@@ -109,6 +109,21 @@ Cost: one more pass over each file, and more memory because DuckDB reads without
 ## Original feature — Cohort Correctness Certificate (selected scope)
 
 Machine-readable evidence: dataset fingerprint (internal/public only if appropriate), schema and rule/query versions, conservation, integrity checks, independent reference membership comparison and privacy decision. Report verification only if it actually ran and passed. A suppressed result must never leak via certificate, logs, hashes of memberships, diagnostics or exports. Date shifting is an official optional bonus, subject to time and invariance tests.
+
+### ADR-04 refinement: drugs, units and death dates (28 December 2026)
+
+Ahmad approved these rules after a review of the first version. The tables and counts are in `docs/technical-design.md`, section 5.
+
+- **Drug name:** a reviewed RxNorm code gives the generic name. An unlisted code needs a text that matches a reviewed text in full. A word inside a text never gives a drug name.
+- **Conflict:** if the code and the text name different drugs, reject the row with `DRUG_CONFLICT`.
+- **No name:** if a drug has no reviewed name, reject the row with `UNMAPPED_DRUG`. Every accepted medication has a generic name.
+- **Unit:** each test has one reviewed unit. A row in another unit is rejected until a verified conversion exists. `[iU]/L` is not equal to `U/L`.
+- **Death date:** it is optional. If it is not readable, keep the patient, set the date to unknown and warn with `INVALID_DEATH_DATE`. Never treat that patient as alive. Reject a death before birth.
+- **Number:** keep every digit, up to 20 decimal places. Reject a longer number. Never round.
+- **Suspected label:** reject globulin (`10834-0`) in `g/L` with `SUSPECTED_UNIT_MISMATCH`. The two units convert, but the source label cannot be verified.
+- **Impossible value:** reject HbA1c (`4548-4`) at or below 0 or above 100 with `IMPLAUSIBLE_VALUE`. Reject total protein (`2885-2`) above 20 g/dL with the same reason. The 20 is a quality limit for this dataset, not a medical limit. Never divide such a value by ten.
+- **Review:** the run counts each rejected row that could change the cohort. A rejected drug without a sure name counts, because it could be metformin. It does not count if its whole text is reviewed as another drug.
+- **Years:** there is no earliest birth year and no limit at today's date. Both need a reason and Ahmad's approval first.
 
 ## ADR-05 — Privacy architecture (approved: Option B, balanced privacy)
 

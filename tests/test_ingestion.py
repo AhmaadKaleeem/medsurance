@@ -13,6 +13,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
+from sources import write_source, write_table
 
 from medsurance.cli import main
 from medsurance.ingestion.source import (
@@ -23,19 +24,9 @@ from medsurance.ingestion.source import (
     read_header,
 )
 from medsurance.ingestion.staging import TableSummary, ingest, load_table
+from medsurance.validation.checks import Outcome
 
 CONDITIONS_HEADER = "START,STOP,PATIENT,ENCOUNTER,CODE,DESCRIPTION"
-
-
-def write_source(folder: Path) -> Path:
-    """Write a valid folder with one made-up row in each file."""
-    folder.mkdir(parents=True)
-    for table, columns in SOURCE_COLUMNS.items():
-        row = ",".join(f"{column.lower()}-1" for column in columns)
-        (folder / f"{table}.csv").write_text(
-            f"{','.join(columns)}\n{row}\n", encoding="utf-8"
-        )
-    return folder
 
 
 @pytest.fixture
@@ -84,7 +75,10 @@ def test_valid_folder_loads_and_leaves_no_staging(
     summary = ingest(source, workspace)
 
     assert summary == {
-        table: TableSummary(loaded=1, failed=0) for table in SOURCE_COLUMNS
+        table: TableSummary(
+            loaded=1, failed=0, outcome=Outcome(accepted=1, rejected=0, duplicates=0)
+        )
+        for table in SOURCE_COLUMNS
     }
     assert list((workspace / "runs").iterdir()) == []
     assert read_audit(workspace) == []
@@ -165,6 +159,8 @@ def test_extra_columns_stay_in_staging_under_neutral_names(source: Path) -> None
 def test_folder_name_does_not_replace_a_column(tmp_path: Path, folder: str) -> None:
     """DuckDB can read name=value folders as columns. Medsurance must not."""
     source = write_source(tmp_path / folder / "csv")
+    write_table(source, "patients", [{"STATE": "state-1"}])
+    write_table(source, "conditions", [{"PATIENT": "patient-1"}])
 
     with duckdb.connect() as connection:
         for table, column in (("patients", "STATE"), ("conditions", "PATIENT")):
@@ -241,8 +237,14 @@ def test_blank_lines_are_counted_and_do_not_move_offsets(
 
     summary = ingest(source, workspace)
 
-    assert summary["conditions"] == TableSummary(loaded=2, failed=1, blank_lines=6)
-    [entry] = read_audit(workspace)
+    conditions = summary["conditions"]
+    assert (conditions.loaded, conditions.failed) == (2, 1)
+    assert conditions.blank_lines == 6
+    [entry] = [
+        entry
+        for entry in read_audit(workspace)
+        if entry["row_status"] == "PARSE_FAILED"
+    ]
     assert path.read_bytes().index(b"Fakename") == entry["locator"]
 
 
@@ -465,17 +467,19 @@ def test_broken_rows_are_audited_without_values(
     """Each broken row gets one entry that locates it and shows no value."""
     path = write_conditions(
         source,
-        b'1,2,p,e,c,"two\nlines"\n'
+        b'2010-01-01,,p1,e,c,"two\nlines"\n'
         b"Fakename-many,\xff,p,e,c,d,extra,more\n"
         b"Fakename-few,2\n"
         b"Fakename-\xff,2,p,e,c,d\n"
-        b"1,2,p,e,c,last\n",
+        b"2010-01-01,,p1,e,c,last\n",
     )
     path.write_bytes(path.read_bytes().replace(b"\n", line_end))
 
     summary = ingest(source, workspace)
 
-    assert summary["conditions"] == TableSummary(loaded=2, failed=3)
+    assert summary["conditions"] == TableSummary(
+        loaded=2, failed=3, outcome=Outcome(accepted=2, rejected=0, duplicates=0)
+    )
     entries = read_audit(workspace)
     assert [entry["reason_codes"] for entry in entries] == [
         ["INVALID_ENCODING", "TOO_MANY_COLUMNS"],
@@ -489,12 +493,12 @@ def test_broken_rows_are_audited_without_values(
             "source",
             "locator_type",
             "locator",
-            "disposition",
+            "row_status",
             "reason_codes",
             "rule_version",
         }
         assert entry["source"] == "conditions.csv"
-        assert entry["disposition"] == "PARSE_FAILED"
+        assert entry["row_status"] == "PARSE_FAILED"
         assert isinstance(entry["locator"], int)
         assert content[entry["locator"] :].startswith(b"Fakename")
     assert "Fakename" not in json.dumps(entries)
@@ -534,25 +538,36 @@ def test_command_prints_a_report_without_values(
 ) -> None:
     """The report gives files, counts and time, and no path or value."""
     (source / "conditions.csv").write_text(
-        f"{CONDITIONS_HEADER},Fakename\n1,2,p,e,c,d,x\n\nshort\n", encoding="utf-8"
+        f"{CONDITIONS_HEADER},Fakename\n2010-01-01,,p1,e,c,d,x\n\nshort\n",
+        encoding="utf-8",
     )
 
     exit_code = main(["ingest", "--source", str(source), "--workspace", str(workspace)])
 
     *lines, total, note = capsys.readouterr().out.splitlines()
     assert exit_code == 0
+    one_accepted = "  1 accepted, 0 rejected, 0 duplicate(s) removed"
     assert lines == [
         "All 4 files have the required columns.",
         "patients.csv: 1 loaded, 0 failed",
+        one_accepted,
         (
             "conditions.csv: 1 loaded, 1 failed, 1 extra column(s) not used, "
             "1 blank line(s)"
         ),
+        one_accepted,
+        "  Review 1 record(s) that could change the research answer.",
         "medications.csv: 1 loaded, 0 failed",
+        one_accepted,
         "observations.csv: 1 loaded, 0 failed",
+        one_accepted,
     ]
-    assert re.fullmatch(r"Total: 4 loaded, 1 failed in \d+\.\d\d seconds", total)
-    assert note == "This is a raw load. No row has been checked or cleaned."
+    assert re.fullmatch(
+        r"Total: 4 loaded, 1 failed, 4 accepted, 0 rejected, "
+        r"0 duplicate\(s\) removed in \d+\.\d\d seconds",
+        total,
+    )
+    assert note == "The records are checked. No dataset is published yet."
 
 
 def test_unquoted_path_with_a_space_is_not_repeated(
@@ -600,5 +615,5 @@ def test_database_failure_shows_no_detail(
 
     output = capsys.readouterr()
     assert exit_code == 1
-    assert output.err.startswith("Error FILE_ACCESS: ")
+    assert output.err.startswith("Error DATABASE: ")
     assert "Fakename" not in output.err
