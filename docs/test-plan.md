@@ -1,0 +1,91 @@
+# Medsurance — Test Plan and Evidence
+
+## In plain words
+
+This page lists the ways Medsurance could give a wrong or unsafe answer, and the test for each one. Examples are a lab test in the wrong unit, an impossible date, and a question that points to one person.
+
+A second, separate program will also work out the main answer. If the two programs find different patients, we investigate before we trust the result.
+
+`ING` tests cover loading, `Q` queries, `P` privacy, `S` date shifting, `A` safe updates and `V` the final comparison.
+
+## Document status
+
+All cases planned, not executed. Use pytest, tmp_path, FastAPI TestClient/httpx, standard-library reference. Generate small local fixtures from organizer data; do not commit source or derived patient data, only fixture generator code and assertions. Never use real patient data.
+
+| ID | Input / condition | Expected assertion |
+|---|---|---|
+| ING-01 | Valid four CSVs, reordered headers | Load by names; source hashes unchanged |
+| ING-02 | Missing file/header, duplicate headers | Fatal safe error, previous active snapshot unchanged |
+| ING-03 | Recoverable malformed row, multiple parser errors | One parse-failure disposition; private safe locator |
+| ING-04 | Unclosed quoting, unknown boundaries | Abort; no invented conservation |
+| ING-05 | Header-only patients / empty clinical table | No usable patient table abort; legitimate empty clinical table may produce suppressed count |
+| ING-06 | Exact raw duplicate | One retained, one removal audit |
+| ING-07 | Same calendar day distinct timestamps/readings | Preserve both |
+| ING-08 | Missing STOP, encounter, indication | Retain eligible record |
+| ING-09 | Missing required ID, code, start, DOB | Reject |
+| ING-10 | Orphan reference | Reject and audit |
+| ING-11 | Conflicting patient IDs after exact dedup | Abort candidate |
+| ING-12 | Impossible date, event before birth, end before start | Reject |
+| ING-12a | Stop before start: another day, and same day at an earlier time | Reject both with `NEGATIVE_DURATION`; check runs before dates are shortened |
+| ING-12b | Stop equals start; stop blank | Accept both |
+| ING-12c | Timezone offsets: times in order but written dates reversed, and the opposite case | Reject both; no date is changed |
+| ING-12d | Audit entry for a rejected row | Only run ID, file, record number, disposition, reason code, rule version |
+| ING-12e | Rejected metformin row | Run reports it; verification does not pass until reviewed |
+| ING-13 | Event after death | Documented warning/investigation |
+| ING-14 | Valid numeric/text; NaN, Inf, invalid numeric | Correct types; invalid rejects |
+| ING-15 | Verified convertible / unknown incompatible / missing required units | Verified conversion only; unknown quarantine |
+| ING-16 | Known/unmapped/combination medication | Reviewed mapping; no guessed ingredients |
+| ING-17 | All dispositions | Input=accepted+rejected+duplicate+parse-failed per source |
+| ING-18 | New same-layout derived dataset | Computed correct result, no embedded answer or IDs |
+| Q-01 | First metformin 17, repeat at 18, later high lab | Excluded |
+| Q-02 | Exactly 18 vs one day before birthday | Eligible vs excluded if other criteria pass |
+| Q-03 | Leap birthday Feb 28 vs March 1 in nonleap year | Documented March 1 convention |
+| Q-04 | 5.7 exactly, just below, just above | Strict >, no silent precision change |
+| Q-05 | Same day later hour, next day, prior day | Excluded / eligible / excluded |
+| Q-06 | Diagnosis before or after treatment | Both satisfy diagnosis any date |
+| Q-07 | Repeated diagnoses/drug/lab | Distinct patient counts once |
+| Q-08 | High lab before, low lab after | Excluded (same observation must match) |
+| Q-09 | Timestamp offset crossing UTC date | Written calendar date |
+| Q-10 | Diagnosis/drug/lab alone and combined | Expected fixture membership/count |
+| Q-11 | Invalid operator, unit, precision, empty/mismatched filters | Safe 422 with no raw input echo |
+| Q-12 | No published dataset | Safe 503 |
+| Q-13 | API and CLI official preset | Same shared release semantics |
+| P-01 | Same patient across tables and reruns | Same alias, no orphan, no permanent raw map |
+| P-02 | Separate domain/namespace | Different alias; deterministic same context, no collision |
+| P-03 | Source identifying test markers | No identifying values in published DB, logs, responses/errors, catalog, certificate; private source locator audit only |
+| P-04 | True counts 0,1,9,10,11 | 0–9 same suppressed response; 10+ release, no alternate leakage |
+| P-05 | Direct HTTP SQL-looking values, malicious operator, extra fields | Safe rejection or bound literal; DB state and query semantics unchanged |
+| P-06 | Raw SQL / patient export | Absent |
+| P-07 | Suppressed or unverified certificate | No count/hash/membership or false verification PASS |
+| P-08 | Key missing in existing workspace | Fail, no silent key rotation |
+| P-09 | Raw stage/temporary mapping | Closed, cleaned, no raw tables in candidate |
+| S-01 | Date shift enabled | Same nonzero allowed offset across patient dates |
+| S-02 | Same key/namespace rerun | Deterministic offset |
+| S-03 | Same/next-day lab, leap birthday | Intervals and original eligibility preserved |
+| S-04 | Unshifted vs shifted membership | Exact set match, otherwise disable bonus |
+| A-01 | Existing valid snapshot then fatal input | Old snapshot remains active |
+| A-02 | Fault before commit / after commit before publication | No partial dataset |
+| A-03 | Stale failed run after interruption | Cleanup nonactive stale only, source unchanged |
+| A-04 | Read during publish, Windows open handles | One snapshot per read, safe lock and cleanup |
+| A-05 | Concurrent ingestion | Serialize publication, no corrupt pointer/live run deletion |
+| A-06 | ZIP traversal, duplicate entries, expansion limit if shipped | Reject unsafe archive |
+| V-01 | Manual fixture and independent reference | Exact expected membership |
+| V-02 | Real organizer source | Fresh profile, conservation, no orphans, reviewed mapping, reference membership equals production |
+| V-03 | Changed source fingerprint | New snapshot, stable patient aliases in same namespace; fresh expected count |
+
+Demo five priority cases ING-15, ING-12, ING-10, P-04, P-05; official minimum three. Show safe audit summaries, not source rows.
+
+## Independent verifier
+Read patients with Python CSV and dates into validated ID/DOB mapping; scan conditions for target code; independently select earliest metformin per patient before age; apply calendar age; scan HbA1c for code, valid % decimal strictly >5.7 and later written day. Set intersection. Do not import production SQL or age function. Manual fixture anchors truth. On actual input compare reference raw membership to production alias set via temporary private crosswalk; only match status leaves workspace. Document rejected query-critical evidence and resolve legitimate differences without forcing any earlier result. If verification not run, report NOT_RUN; mismatch FAIL and investigate. No public IDs/membership hashes.
+
+## Benchmark
+First correctness. Record laptop OS CPU/RAM, Python/DuckDB versions, private dataset fingerprint, workload and config. Cold fresh process (separately startup/open), warm 3 warmup calls then 30 sequential repeats each of official, lab-only, diagnosis-only, medication-only and a suppressed fixture. perf_counter elapsed, mean/median/nearest-rank p95, sample size/errors; ingestion time, rows/s, DB size, peak process RSS if reliable (otherwise unavailable). SQL vs HTTP separately. Proposed goals mean HTTP <300 ms and p95 <1s, not measured results. EXPLAIN ANALYZE privately if slow, one change at time, repeat same workloads and membership checks. No index or speed claim without evidence.
+
+| Case | n | Mean ms | p50 ms | p95 ms | Errors | Notes |
+|---|---:|---:|---:|---:|---:|---|
+| Cold official | TBD | TBD | TBD | TBD | TBD | |
+| Warm official | TBD | TBD | TBD | TBD | TBD | |
+| Lab only | TBD | TBD | TBD | TBD | TBD | |
+| Diagnosis only | TBD | TBD | TBD | TBD | TBD | |
+
+Record exact command, actual exit/results, sanitized evidence and date/environment. Track failures and corrections. Fresh install and git tracked-file review before submission. Never claim legal compliance or anonymization; document combined-query risk.
