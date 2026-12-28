@@ -1,6 +1,6 @@
 # Medsurance Architecture Decision Log
 
-## In plain words
+## Summary
 
 This page records the main design choices and the reason for each one. "ADR" means architecture decision record.
 

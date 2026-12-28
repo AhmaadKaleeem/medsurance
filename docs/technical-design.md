@@ -1,6 +1,6 @@
 # Medsurance Technical Design & Implementation Contract
 
-## In plain words
+## Summary
 
 This page explains how the parts of Medsurance fit together. Data moves one way. Load the files, check each row, replace identities with made-up IDs, publish, then answer questions.
 

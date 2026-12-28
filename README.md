@@ -1,37 +1,42 @@
 # Medsurance
 
-**Count the patients who match a study question, without showing who they are.**
+Medsurance counts the patients who match a study question, without showing who they are.
 
-Medsurance is a local clinical cohort counter in Python and DuckDB. It loads four CSV files of patient records, checks every row, and replaces real IDs with made-up ones. Researchers then ask questions from the command line or a REST API and get a count. A count below 10 is hidden.
+For the hackathon's research question, the answer is **66 patients**. A second program reads the original files again with its own code and finds the same 66 people.
 
-A wrong count looks the same as a right one. One bad unit, one repeated row or one mixed-up date can change it, and nobody sees an error. Medsurance works out its main answer twice, with two separate methods, and compares the patients one by one.
+Researchers often need only a number from patient records, but the files also hold names, addresses and ID numbers. They have repeated rows, blank fields and lab results in mixed units too, and any of these can change the number without causing an error. Medsurance checks every row, saves a reason for each one it removes, and replaces the real IDs with made-up ones. If fewer than 10 patients match a question, it hides the count.
 
-| Measured on the organizer's synthetic data | Result |
+It runs on one computer with Python and DuckDB. You ask questions from the command line or a local REST API.
+
+| Result on the supplied data | |
 |---|---|
-| Patients who match the official question | **66** |
-| Second method | `PASS`, the same 66 patients |
+| Patients who match the research question | **66** |
+| Check by the second program | `PASS`, the same 66 patients |
 | Rows read | 1,891,032 in 4 files, 341 MB |
-| Rows with a recorded outcome | All of them. 1,847,174 accepted, 42,609 rejected, 1,249 repeated rows removed |
-| Load, check, protect and publish | 37.0 s mean of 3 runs |
-| Official question over HTTP | 72 ms mean, 91 ms at the 95th percentile, 50 requests |
+| Time to load all the rows | 37.0 s on average, 3 runs |
+| Time to answer over HTTP | 72 ms on average, 50 requests |
 | Automated tests | 470 passed |
 
-One laptop produced the times. See [benchmarks](#benchmarks).
+The times come from one laptop. See [benchmarks](#benchmarks).
 
-**What a plain SQL pipeline does not give you**
+I built this for Problem 3 of the Dumroo Hackathon 2026. The patients are synthetic, which means computer-made. The data is the Coherent Data Set from MITRE (CC BY 4.0), supplied by the organizers.
 
-- A reason for every rejected or removed row.
-- A second program that reads the source files itself and compares patients, not totals.
-- One rule that hides small counts, used by the command line, the API and the certificate.
-- A certificate that says if this exact dataset was checked. A new load starts again as `UNVERIFIED`.
+**Where to look**
 
-All patients in the data are synthetic, which means computer-made. The data is the Coherent Data Set from MITRE (CC BY 4.0), supplied for Dumroo Hackathon 2026, Problem 3.
+| If you want to see | Go to |
+|---|---|
+| How I read the question | [The question and the answer](#the-question-and-the-answer) |
+| How to run it | [Quick start](#quick-start-on-windows) |
+| What happened to bad data | [Rejected rows and bad inputs](#rejected-rows-and-bad-inputs) |
+| How patients are protected | [Privacy](#privacy) |
+| What it cannot do | [Known limits](#known-limits) |
+| Where AI helped and where it was wrong | [AI use](#ai-use) |
 
 ## The question and the answer
 
 > How many patients aged 18 or over when they started metformin, with type 2 diabetes, had at least one HbA1c above 5.7% after their first metformin date?
 
-HbA1c is a blood test that shows average blood sugar over about three months. **66 patients match** under these rules.
+HbA1c is a blood test that shows average blood sugar over about three months. **66 patients match** when I apply these rules.
 
 | Part | Rule |
 |---|---|
@@ -41,7 +46,7 @@ HbA1c is a blood test that shows average blood sugar over about three months. **
 | HbA1c | LOINC code `4548-4`, above 5.7%, so 5.7% itself does not count |
 | Time | The test is on a later calendar day than the start. Dates are used as written |
 
-The count describes this data only. It does not show that a drug caused a change.
+The count describes this data only. It does not show that metformin caused a change.
 
 ## Quick start on Windows
 
@@ -82,7 +87,7 @@ This makes `..\coherent-clinical-data-csv` with the four files inside. If your f
 & $python -m medsurance verify --source $source --workspace $workspace
 ```
 
-The first command runs the whole pipeline on any folder with the same layout. The last two print this output.
+The first command does all the loading and works on any folder with the same layout. The other two print this.
 
 ```text
 Question: How many patients have type 2 diabetes, first took metformin at age 18
@@ -111,7 +116,7 @@ The source folder must hold these four files, with their original column names. 
 
 ## Ask other questions
 
-The official question is only one example. Build your own from a diagnosis, a medicine, an age and a lab result. Use one filter or several. A patient must match all of them.
+You can also build your own question from a diagnosis, a medicine, an age and a lab result. Use one filter or several. A patient must match all of them.
 
 **Command line**
 
@@ -140,7 +145,7 @@ Then ask. Change the values to ask something else.
 & $python -m medsurance query --workspace $workspace --diagnosis 44054006 --medication colchicine
 ```
 
-If fewer than 10 patients match, you see that the count is hidden. The `verify` command checks only the official question.
+The `verify` command checks only the research question.
 
 **REST API.** Start the server, then use a second PowerShell window for the requests.
 
@@ -182,27 +187,55 @@ flowchart LR
     gate --> certificate
 ```
 
-1. **Load.** Read each file as text and check where each record ends. An unclear end stops the load.
-2. **Check and normalize.** Use one date format, generic drug names and one unit for each lab test. Record each rejected row with a reason code.
-3. **Protect.** Replace patient and visit IDs with made-up ones. Copy only the approved columns.
-4. **Publish.** Build the new dataset next to the old one, test it, then switch in one step. If a load fails, the old dataset stays active.
-5. **Answer.** Count different patients with fixed queries, then apply the rule for small counts.
+1. **Load.** Each file is read as text first. If it is unclear where a record ends, the load stops.
+2. **Check and normalize.** Dates get one format, drugs get their generic name, and each lab test keeps one unit. A rejected row is saved with a reason code.
+3. **Protect.** Patient and visit IDs are replaced, and only approved columns are copied.
+4. **Publish.** The new dataset is built next to the old one and tested, then it takes over in one step. If a load fails, the old dataset stays active.
+5. **Answer.** Fixed queries count different patients, then the rule for small counts is applied.
 
-[Architecture](docs/architecture.md) shows each part in its own diagram.
+[Architecture](docs/architecture.md) has a diagram of each part.
 
-## Privacy and security design
+## Rejected rows and bad inputs
 
-- **No answer shows an identity.** Names, addresses and ID numbers, including patient IDs, become made-up IDs. Each one is an HMAC-SHA256 value, made with a random 32-byte key on your computer. Birth dates stay in the private dataset only, and no answer shows them.
-- **Dates can move.** `--date-shift` moves all dates of one patient by the same secret number of days, 1 to 180. The second method found the same patients after the shift.
-- **There is no SQL field.** The API accepts a fixed set of typed filters and refuses unknown fields. An error never repeats the input.
-- **Readers cannot write.** The query connection is read-only and cannot open other files.
-- **The API stays local.** It listens on `127.0.0.1` only and has no login.
+Every row in the supplied data has a recorded result.
 
-Hiding small counts does not stop every attack. Two allowed counts can differ by one patient and so reveal that patient. [The design](docs/technical-design.md#how-two-counts-can-show-one-patient) shows an example and the controls that a shared service would need.
+| Result | Rows |
+|---|---:|
+| Accepted | 1,847,174 |
+| Rejected, globulin and total protein units look wrong | 25,546 |
+| Rejected, no safe conversion for the lab unit | 14,670 |
+| Rejected, ECG reports and other unreviewed text | 2,148 |
+| Rejected, drug code and drug name disagree | 175 |
+| Rejected, medicine stops before it starts | 70 |
+| Removed, exact copy of an earlier row | 1,249 |
 
-## Independent check and certificate
+Two tests on the same day with different values both stay. A blank in a required field rejects the row. Other blanks stay blank.
 
-`verify` reads the source files again with a separate program in plain Python. It works out the group for the official question and compares it with the published dataset, patient by patient.
+I also gave it bad data and bad questions on purpose.
+
+| What I tried | What it does |
+|---|---|
+| An HbA1c in `mmol/mol` | Rejects the row, `UNSUPPORTED_UNIT` |
+| A date that does not exist | Rejects the row, `INVALID_DATE` |
+| A record for an unknown patient | Rejects the row, `UNKNOWN_PATIENT` |
+| SQL text or an unknown field in a request | Refuses it with HTTP 422 and does not repeat the input |
+| A question that matches fewer than 10 patients | Hides the count |
+
+If a rejected row could change the answer to the research question, the result comes with a warning.
+
+## Privacy
+
+Names, addresses and ID numbers, including patient IDs, are replaced with made-up IDs. Each one is an HMAC-SHA256 value, made with a random 32-byte key that stays on your computer. Birth dates stay in the private dataset, and no answer shows them.
+
+With `--date-shift`, all dates of one patient move by the same secret number of days, from 1 to 180. The second program found the same patients after the shift.
+
+The API accepts a fixed set of filters and has no field for SQL. It listens on `127.0.0.1` only, because it has no login. The query connection is read-only and cannot open other files.
+
+Hiding small counts does not stop every attack. If one question gives 30 patients and a slightly narrower one gives 29, someone has learned something about one person. I explain this and the controls a shared service would need in [the design](docs/technical-design.md#how-two-counts-can-show-one-patient), but I did not build them.
+
+## The second check and the certificate
+
+`verify` runs a separate program that reads the source files again with its own Python code. It finds the patients for the research question itself, then compares them with the published dataset, patient by patient.
 
 | Result | Meaning |
 |---|---|
@@ -210,9 +243,9 @@ Hiding small counts does not stop every attack. Two allowed counts can differ by
 | `REVIEW_REQUIRED` | The same patients, but a rejected record could change the answer |
 | `FAIL` | The patients or the shown answer differ |
 
-It refuses source files that did not make the dataset. It saves no result if the source or the dataset changes during the check.
+It refuses source files that did not make the dataset. If the source or the dataset changes during the check, it saves no result.
 
-The **Cohort Correctness Certificate** is my own addition. It shows a judge if this exact number was checked.
+The **Cohort Correctness Certificate** is my own feature. When you see a number, you cannot tell if anyone checked it, so I added a certificate that says if this exact dataset was checked.
 
 ```powershell
 & $python -m medsurance query --workspace $workspace --preset metformin-hba1c --certificate |
@@ -255,29 +288,28 @@ The 470 tests use made-up patients only.
 | Requests | SQL text, unknown fields, large bodies and other host names, sent to a real local server |
 | Two methods | 600 random patients with damaged rows, where both methods must agree |
 
-I also put wrong rules into copies of the code to see if a test fails. [Three such changes to the second method](docs/architecture.md#verification-limits) still pass the tests. The [test plan](docs/test-plan.md) links each risk to its test.
+I also put wrong rules into copies of the code to see if a test would fail. [Three such changes to the second program](docs/architecture.md#verification-limits) still pass the tests. The [test plan](docs/test-plan.md) links each risk to its test.
 
 ## Known limits
 
-- **Counts can be compared.** Medsurance does not remember earlier questions. A shared service would need logins, a query history and limits on similar questions.
-- **The two methods share fact lists.** Both use the same reviewed drug names and lab units. An error in a list would be in both.
-- **Only the official question has a second check.** Other counts are not checked again.
-- **Some valid rows are rejected.** A unit without a reviewed conversion is rejected. So is a number such as `6.1E+00`.
-- **The certificate trusts its workspace.** A person who can edit the private folder can change the saved check.
-- **It is a hackathon project.** It runs on one computer with synthetic data. It is not a medical or legal guarantee of privacy.
+- Medsurance does not remember earlier questions, so two counts can be compared. A shared service would need logins, a query history and limits on similar questions.
+- Both programs use the same reviewed lists of drug names and lab units. A mistake in a list would affect both.
+- Only the research question has a second check.
+- Some valid rows are rejected, because I had no reviewed conversion for their unit. Counts for eGFR, globulin and total protein can be too low. A number written like `6.1E+00` is rejected too.
+- A person who can edit the private folder can change the saved check behind the certificate.
+- This is a hackathon project that runs on one computer with synthetic data. It is not a medical or legal guarantee of privacy.
 
-Possible next steps are a query history, more reviewed unit conversions and a web page. None of them exists today.
+If I continue, I would add a query history, more reviewed unit conversions and a web page. None of them exists today.
 
 ## AI use
 
-I used AI assistants to draft code, tests and documents, and to attack the result. The AI made real mistakes, and tests or reviews found them. The [one-page submission](docs/design-and-ai-log.md) lists examples and what changed.
+I used Claude and Codex to draft code, tests and documents, and to look for problems in the result. I made the design decisions and approved each stage. The AI got some things wrong. For example, it found metformin by searching the drug text for the word, and I rejected that. Drugs now need a reviewed code or name. The [one-page submission](docs/design-and-ai-log.md) lists more mistakes and what I changed.
 
 ## Documents
 
 | Document | Read it for |
 |---|---|
 | [One-page submission](docs/design-and-ai-log.md) | Design, limits, what I left out, AI log |
-| [Two-minute demo](docs/demo.md) | The answer and the bad input tests |
 | [API and query commands](docs/api.md) | Filters, answers and errors |
 | [Architecture](docs/architecture.md) | Diagrams of each part |
 | [Technical design](docs/technical-design.md) | Exact rules for dates, drugs, units and privacy |

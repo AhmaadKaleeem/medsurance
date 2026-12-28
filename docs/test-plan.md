@@ -1,6 +1,6 @@
 # Medsurance Test Plan and Evidence
 
-## In plain words
+## Summary
 
 This page lists the ways Medsurance could give a wrong or unsafe answer, and the test for each one. Examples are a lab test in the wrong unit, an impossible date, and a question that points to one person.
 

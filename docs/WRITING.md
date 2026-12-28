@@ -17,7 +17,7 @@ Write one document for both. Do not write a separate simple version, because two
 
 Put these layers in this order in each doc.
 
-1. **In plain words.** Two to five sentences. Say what the page is about and why it matters. Use no code and no acronym.
+1. **Summary.** Two to five sentences. Say what the page is about and why it matters. Use no code and no acronym.
 2. **How it works.** Steps, a table or one example.
 3. **Exact detail.** Codes, formulas, commands, limits and test names.
 

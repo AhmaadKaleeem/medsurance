@@ -1,6 +1,6 @@
 # Medsurance architecture
 
-## In plain words
+## Summary
 
 Medsurance builds a checked dataset from four synthetic files. Analysts see aggregate answers through a command or a local web service. A separate check replays the official question and saves evidence for the certificate.
 

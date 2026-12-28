@@ -1,6 +1,6 @@
 # Medsurance Product Requirements Document
 
-## In plain words
+## Summary
 
 Medsurance helps a researcher count the patients who match a study question. It takes four messy data files, cleans them, and returns only a count. It hides the count when fewer than 10 patients match.
 

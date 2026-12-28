@@ -1,6 +1,6 @@
 # API and query commands
 
-## In plain words
+## Summary
 
 You ask how many patients match a set of rules, such as a diagnosis, a drug and a lab result. Medsurance answers with a count. If fewer than 10 patients match, it says only that the count is hidden.
 

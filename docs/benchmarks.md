@@ -1,6 +1,6 @@
 # Benchmarks
 
-## In plain words
+## Summary
 
 This page records how long Medsurance takes and how much memory it uses. Loading, checking, protecting, publishing and answering have results. The numbers come from one laptop and a few runs. They show the size of the cost, not a guaranteed speed.
 
