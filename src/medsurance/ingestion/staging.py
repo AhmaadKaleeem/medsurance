@@ -3,6 +3,7 @@
 import glob
 import json
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,6 +30,8 @@ from medsurance.storage.workspace import (
 from medsurance.validation.checks import Outcome, validate
 
 RULE_VERSION = "3.1"
+# One step for each source file, then check, replace and save.
+STEP_COUNT = len(SOURCE_COLUMNS) + 3
 
 
 @dataclass(frozen=True)
@@ -43,7 +46,11 @@ class TableSummary:
 
 
 def ingest(
-    source: Path, workspace: Path, *, shift_dates: bool = False
+    source: Path,
+    workspace: Path,
+    *,
+    shift_dates: bool = False,
+    on_step: Callable[[int, str], object] = lambda *_: None,
 ) -> dict[str, TableSummary]:
     """Load, check and publish a source folder, and write the audit.
 
@@ -53,6 +60,8 @@ def ingest(
         source: The folder with the four CSV files. It is only read.
         workspace: The private folder for the key, the dataset and the audits.
         shift_dates: Move all dates of a patient by one secret number of days.
+        on_step: Receives the number of finished steps and the name of the next
+            step. The name has no path and no source value.
 
     Raises:
         IngestionError: The source or the workspace is not usable, or a check failed.
@@ -92,7 +101,8 @@ def ingest(
                 duckdb.connect(Path(raw_folder) / "staging.duckdb") as connection,
             ):
                 connection.execute("SET temp_directory = ?", [raw_folder])
-                for table, path in paths.items():
+                for finished, (table, path) in enumerate(paths.items()):
+                    on_step(finished, f"Reading {table}")
                     checks[table] = load_table(
                         connection, path, table, headers[table], Path(raw_folder)
                     )
@@ -109,6 +119,7 @@ def ingest(
                         for failure in checks[table].failures
                     ]
 
+                on_step(STEP_COUNT - 3, "Checking each row for errors (longest step)")
                 outcomes = validate(connection)
                 for table, path in paths.items():
                     audit += [
@@ -141,7 +152,11 @@ def ingest(
                     outcomes[table].needs_review or checks[table].failures
                     for table in paths
                 )
+                on_step(
+                    STEP_COUNT - 2, "Replacing names and ID numbers with made-up IDs"
+                )
                 create_alias_tables(connection, key, shift_dates=shift_dates)
+                on_step(STEP_COUNT - 1, "Saving the new dataset")
                 build_candidate(
                     connection,
                     candidate,

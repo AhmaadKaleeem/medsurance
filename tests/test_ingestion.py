@@ -548,6 +548,14 @@ def test_command_prints_a_report_without_values(
     assert exit_code == 0
     one_accepted = "  1 accepted, 0 rejected, 0 duplicate(s) removed"
     assert lines == [
+        "[---------------------] 0/7  Reading patients",
+        "[###------------------] 1/7  Reading conditions",
+        "[######---------------] 2/7  Reading medications",
+        "[#########------------] 3/7  Reading observations",
+        "[############---------] 4/7  Checking each row for errors (longest step)",
+        "[###############------] 5/7  Replacing names and ID numbers with made-up IDs",
+        "[##################---] 6/7  Saving the new dataset",
+        "[#####################] 7/7  Done",
         "All 4 files have the required columns.",
         "patients.csv: 1 loaded, 0 failed",
         one_accepted,

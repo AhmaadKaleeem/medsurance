@@ -12,7 +12,7 @@ import duckdb
 
 from medsurance import __version__
 from medsurance.ingestion.source import IngestionError
-from medsurance.ingestion.staging import ingest
+from medsurance.ingestion.staging import STEP_COUNT, ingest
 from medsurance.queries.models import (
     OFFICIAL_PRESET,
     OFFICIAL_QUERY,
@@ -123,8 +123,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.command == "serve":
             return run_server(arguments.workspace, arguments.port)
         summary = ingest(
-            arguments.source, arguments.workspace, shift_dates=arguments.date_shift
+            arguments.source,
+            arguments.workspace,
+            shift_dates=arguments.date_shift,
+            on_step=show_step,
         )
+        show_step(STEP_COUNT, "Done")
     except (IngestionError, QueryError) as error:
         print(f"Error {error.code}: {error}", file=sys.stderr)
         return 1
@@ -181,6 +185,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     print("The new dataset is active. It holds made-up IDs, not real identities.")
     return 0
+
+
+def show_step(finished: int, name: str) -> None:
+    """Print a bar of the finished steps. Steps differ in time, so show no percent."""
+    bar = ("###" * finished).ljust(3 * STEP_COUNT, "-")
+    # Without a flush, a pipe shows all the steps at the end.
+    print(f"[{bar}] {finished}/{STEP_COUNT}  {name}", flush=True)
 
 
 def whole_number(text: str) -> int:
