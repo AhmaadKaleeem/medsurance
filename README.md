@@ -156,7 +156,7 @@ flowchart LR
 
 ## Privacy and security design
 
-- **No identity is published.** Names, addresses, birth dates and ID numbers stay out of the dataset. Each patient ID becomes an HMAC-SHA256 value, made with a random 32-byte key on your computer.
+- **No answer shows an identity.** Names, addresses and ID numbers, including patient IDs, become made-up IDs. Each one is an HMAC-SHA256 value, made with a random 32-byte key on your computer. Birth dates stay in the private dataset only, and no answer shows them.
 - **Dates can move.** `--date-shift` moves all dates of one patient by the same secret number of days, 1 to 180. The second method found the same patients after the shift.
 - **There is no SQL field.** The API accepts a fixed set of typed filters and refuses unknown fields. An error never repeats the input.
 - **Readers cannot write.** The query connection is read-only and cannot open other files.
@@ -210,6 +210,7 @@ I ran each measurement alone on one laptop with an Intel i7-1165G7, 16 GB and Wi
 ```
 
 The 468 tests use made-up patients only.
+
 | Area | What the tests try |
 |---|---|
 | Bad inputs | Wrong units, impossible dates, unknown patients, broken CSV files and repeated rows |
