@@ -329,6 +329,21 @@ def test_routes_are_only_the_reviewed_ones(port: int) -> None:
     assert (status, answer["error"]["code"]) == (405, "METHOD_NOT_ALLOWED")
 
 
+def test_catalog_command_lists_each_allowed_term(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A person can find a medication or a lab code without the API or a dataset."""
+    exit_code = main(["catalog"])
+
+    output = capsys.readouterr().out
+    lines = [" ".join(line.split()) for line in output.splitlines()]
+    assert exit_code == 0
+    assert "44054006 type 2 diabetes" in lines
+    assert "metformin" in lines
+    assert "4548-4 % Hemoglobin A1c/Hemoglobin.total in Blood" in lines
+    assert "gt, gte, eq, lt, lte" in output
+
+
 def test_catalog_and_status_show_no_counts(port: int, workspace: Path) -> None:
     """The catalog has only reviewed terms. The status has no row totals."""
     assert call(port, "/health") == (200, {"status": "ready"})

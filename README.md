@@ -14,7 +14,7 @@ A wrong count looks the same as a right one. One bad unit, one repeated row or o
 | Rows with a recorded outcome | All of them. 1,847,174 accepted, 42,609 rejected, 1,249 repeated rows removed |
 | Load, check, protect and publish | 37.0 s mean of 3 runs |
 | Official question over HTTP | 72 ms mean, 91 ms at the 95th percentile, 50 requests |
-| Automated tests | 468 passed |
+| Automated tests | 469 passed |
 
 One laptop produced the times. See [benchmarks](#benchmarks).
 
@@ -108,11 +108,36 @@ The source folder must hold these four files, with their original column names. 
 
 ## Ask other questions
 
+The official question is only one example. Build your own from a diagnosis, a medicine, an age and a lab result. Use one filter or several. A patient must match all of them.
+
 **Command line**
 
+First list the medicines, lab codes and units that you can use.
+
 ```powershell
-& $python -m medsurance query --workspace $workspace --diagnosis 44054006 --medication metformin --minimum-age 18
+& $python -m medsurance catalog
 ```
+
+Then ask. Change the values to ask something else.
+
+```powershell
+# Patients with type 2 diabetes
+& $python -m medsurance query --workspace $workspace --diagnosis 44054006
+
+# Patients who were 65 or older at their first lisinopril prescription
+& $python -m medsurance query --workspace $workspace --medication lisinopril --minimum-age 65
+
+# Patients with an HbA1c of 6.5% or more
+& $python -m medsurance query --workspace $workspace --lab-code 4548-4 --lab-operator gte --lab-value 6.5 --lab-unit "%"
+
+# Patients with type 2 diabetes and a warfarin prescription
+& $python -m medsurance query --workspace $workspace --diagnosis 44054006 --medication warfarin
+
+# A small group, so you do not see a number
+& $python -m medsurance query --workspace $workspace --diagnosis 44054006 --medication colchicine
+```
+
+If fewer than 10 patients match, you see that the count is hidden. The `verify` command checks only the official question.
 
 **REST API.** Start the server, then use a second PowerShell window for the requests.
 
@@ -217,7 +242,7 @@ I ran each measurement alone on one laptop with an Intel i7-1165G7, 16 GB and Wi
 & $python -m pytest -q
 ```
 
-The 468 tests use made-up patients only.
+The 469 tests use made-up patients only.
 
 | Area | What the tests try |
 |---|---|

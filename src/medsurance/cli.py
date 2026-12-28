@@ -6,7 +6,7 @@ import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, get_args
 
 import duckdb
 
@@ -14,12 +14,15 @@ from medsurance import __version__
 from medsurance.ingestion.source import IngestionError
 from medsurance.ingestion.staging import STEP_COUNT, ingest
 from medsurance.queries.models import (
+    INGREDIENTS,
     OFFICIAL_PRESET,
     OFFICIAL_QUERY,
+    Operator,
     QueryError,
     parse_query,
 )
 from medsurance.queries.service import count_cohort
+from medsurance.validation.catalog import DIABETES_CODE, LAB_TESTS
 from medsurance.validation.checks import DataQuality
 from medsurance.verification.certificate import certificate_json
 from medsurance.verification.compare import verify
@@ -65,6 +68,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="move all dates of each patient by one secret number of days",
     )
+    commands.add_parser("catalog", help="list the terms that a query can use")
     query_parser = commands.add_parser("query", help="count the patients who match")
     query_parser.add_argument(
         "--workspace", type=Path, required=True, help="private folder of the dataset"
@@ -112,6 +116,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if arguments.command is None:
         parser.print_help()
+        return 0
+    if arguments.command == "catalog":
+        print_catalog()
         return 0
 
     start = time.perf_counter()
@@ -192,6 +199,21 @@ def show_step(finished: int, name: str) -> None:
     bar = ("###" * finished).ljust(3 * STEP_COUNT, "-")
     # Without a flush, a pipe shows all the steps at the end.
     print(f"[{bar}] {finished}/{STEP_COUNT}  {name}", flush=True)
+
+
+def print_catalog() -> None:
+    """Print the terms that a query can use, one on each line for a text search."""
+    print("Diagnosis, for --diagnosis. Any other SNOMED code also works.")
+    print(f"  {DIABETES_CODE}  type 2 diabetes")
+    print("\nMedication, for --medication")
+    for ingredient in sorted(INGREDIENTS):
+        print(f"  {ingredient}")
+    print("\nLab test, for --lab-code and --lab-unit")
+    for code, (unit, name) in sorted(LAB_TESTS.items(), key=lambda test: test[1][1]):
+        print(f"  {code:<9} {unit:<16} {name}")
+    print(
+        f"\nComparison, for --lab-operator: {', '.join(get_args(Operator.__value__))}"
+    )
 
 
 def whole_number(text: str) -> int:

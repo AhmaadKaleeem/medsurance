@@ -51,7 +51,11 @@ The output holds hashes of the source files, so do not share it as it is. The AP
 
 ### Ask other questions
 
-The command line takes the same filters as the API.
+The command line takes the same filters as the API. List the allowed medications, lab codes and units first. This command needs no dataset.
+
+```powershell
+.\.venv\Scripts\python.exe -m medsurance catalog
+```
 
 ```powershell
 .\.venv\Scripts\python.exe -m medsurance query --workspace $workspace --medication metformin --minimum-age 18 --lab-code 4548-4 --lab-operator gt --lab-value 5.7 --lab-unit "%" --lab-timing after_first_medication
