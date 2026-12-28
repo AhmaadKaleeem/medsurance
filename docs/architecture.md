@@ -39,7 +39,7 @@ flowchart LR
     publish --> snapshot["Active snapshot"]
 ```
 
-`privacy/aliases.py` derives stable aliases with a workspace key. With date shifting enabled, it applies the same offset across a patient’s dates and preserves age at medication start. `storage/candidate.py` checks the candidate in a transaction. `storage/workspace.py` coordinates publication and readers. A failed load leaves the previous active snapshot available.
+`privacy/aliases.py` derives stable aliases with a workspace key. With date shifting enabled, it applies the same offset across a patient's dates and preserves age at medication start. `storage/candidate.py` checks the candidate in a transaction. `storage/workspace.py` coordinates publication and readers. A failed load leaves the previous active snapshot available.
 
 ## Queries and result release
 
@@ -100,7 +100,7 @@ The archived Stage 5 mutation run identified these three changes that both selec
 |---|---|
 | Empty ID conflict guard removed | Conflicting blank patient IDs would enter duplicate-ID conflict handling |
 | Non-strict CSV parser | The reference reader may accept malformed quoting that strict mode rejects |
-| Substring metformin check | A drug description may match the letters in “metformin” inside another word |
+| Substring metformin check | A drug description may match the letters in "metformin" inside another word |
 
 These are test coverage gaps. No wrong `PASS` was observed for them in the archived run. Unlisted combinations with metformin and dotted capital I in drug text are separate known discrepancies. Do not edit the source during a check. A change that is undone between the two fingerprint checks is not seen.
 

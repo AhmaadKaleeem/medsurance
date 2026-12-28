@@ -1,4 +1,4 @@
-# Medsurance — Test Plan and Evidence
+# Medsurance Test Plan and Evidence
 
 ## In plain words
 
@@ -34,9 +34,9 @@ Automated tests exist for ING-01 to ING-17, Q-01 to Q-27, P-01, P-02, P-04 to P-
 | ING-10 | Orphan reference | Reject and audit |
 | ING-11 | Conflicting patient IDs after exact dedup | Abort candidate |
 | ING-12 | Impossible date, event before birth, end before start | Reject |
-| ING-12a | Stop before start: another day, and same day at an earlier time | Reject both with `NEGATIVE_DURATION`; check runs before dates are shortened |
+| ING-12a | Stop before start on another day, and same day at an earlier time | Reject both with `NEGATIVE_DURATION`; check runs before dates are shortened |
 | ING-12b | Stop equals start; stop blank | Accept both |
-| ING-12c | Timezone offsets: times in order but written dates reversed, and the opposite case | Reject both; no date is changed |
+| ING-12c | Timezone offsets with times in order but written dates reversed, and the opposite case | Reject both; no date is changed |
 | ING-12d | Audit entry for a rejected row | Only run ID, file, record number, row status, reason code, rule version |
 | ING-12e | Rejected metformin row | Run reports it; verification does not pass until reviewed |
 | ING-13 | Event after death | Documented warning/investigation |
@@ -81,7 +81,7 @@ Automated tests exist for ING-01 to ING-17, Q-01 to Q-27, P-01, P-02, P-04 to P-
 | P-01 | Same patient across tables and reruns | Same alias, no orphan, no permanent raw map |
 | P-02 | Separate domain/namespace | Different alias; deterministic same context, no collision |
 | P-03 | Source identifying test markers | No identifying values in published DB, logs, responses/errors, catalog, certificate; private source locator audit only |
-| P-04 | True counts 0,1,9,10,11 | 0–9 same suppressed response; 10+ release, no alternate leakage |
+| P-04 | True counts 0,1,9,10,11 | 0 to 9 same suppressed response; 10+ release, no alternate leakage |
 | P-05 | Direct HTTP SQL-looking values, malicious operator, extra fields | Safe rejection or bound literal; DB state and query semantics unchanged |
 | P-06 | Raw SQL / patient export | Absent |
 | P-06a | Reader connection tries to write, read another file, export, attach, install or change a setting | Database refuses each one |

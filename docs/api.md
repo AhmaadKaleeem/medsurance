@@ -51,7 +51,7 @@ The output holds hashes of the source files, so do not share it as it is. The AP
 
 ### Ask other questions
 
-The command line takes the same filters as the API:
+The command line takes the same filters as the API.
 
 ```powershell
 .\.venv\Scripts\python.exe -m medsurance query --workspace $workspace --medication metformin --minimum-age 18 --lab-code 4548-4 --lab-operator gt --lab-value 5.7 --lab-unit "%" --lab-timing after_first_medication
@@ -73,7 +73,7 @@ The full schema is at `/openapi.json`. The `/docs` page is off, because it loads
 
 ## Ask a question
 
-Send `Content-Type: application/json`. This is the official question:
+Send `Content-Type: application/json`. This is the official question.
 
 ```json
 {
@@ -126,7 +126,7 @@ For one dataset, the second answer is the same for every count from 0 to 9. Its 
 - A dataset from before this field also gives `REVIEW_REQUIRED`, because nobody saved its state. Run the ingestion again to get its real state.
 - `NO_REVIEW_FLAGS` does not prove that the data is correct. It also says nothing about a rejected record of another drug, diagnosis or lab test.
 
-An error has a fixed text and never repeats the input:
+An error has a fixed text and never repeats the input.
 
 ```json
 {"error": {"code": "UNSUPPORTED_UNIT", "message": "The unit does not match the lab test. Check the catalog."}}

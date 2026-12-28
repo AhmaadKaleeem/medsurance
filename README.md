@@ -11,7 +11,7 @@ A wrong count looks the same as a right one. One bad unit, one repeated row or o
 | Patients who match the official question | **66** |
 | Second method | `PASS`, the same 66 patients |
 | Rows read | 1,891,032 in 4 files, 341 MB |
-| Rows with a recorded outcome | All: 1,847,174 accepted, 42,609 rejected, 1,249 repeated rows removed |
+| Rows with a recorded outcome | All of them. 1,847,174 accepted, 42,609 rejected, 1,249 repeated rows removed |
 | Load, check, protect and publish | 37.0 s mean of 3 runs |
 | Official question over HTTP | 72 ms mean, 91 ms at the 95th percentile, 50 requests |
 | Automated tests | 468 passed |
@@ -31,7 +31,7 @@ All patients in the data are synthetic, which means computer-made. The data is t
 
 > How many patients aged 18 or over when they started metformin, with type 2 diabetes, had at least one HbA1c above 5.7% after their first metformin date?
 
-HbA1c is a blood test that shows average blood sugar over about three months. **66 patients match.** Medsurance applies these rules:
+HbA1c is a blood test that shows average blood sugar over about three months. **66 patients match** under these rules.
 
 | Part | Rule |
 |---|---|
@@ -45,7 +45,7 @@ The count describes this data only. It does not show that a drug caused a change
 
 ## Quick start on Windows
 
-You need Git, PowerShell, and Python 3.12.4 or a later 3.12 version. We tested on Windows 11 only.
+You need Git, PowerShell, and Python 3.12.4 or a later 3.12 version. I tested it on Windows 11 only.
 
 **1. Install**
 
@@ -74,7 +74,7 @@ $workspace = '..\medsurance-workspace'
 & $python -m medsurance verify --source $source --workspace $workspace
 ```
 
-The first command runs the whole pipeline on any folder with the same layout. The last two print:
+The first command runs the whole pipeline on any folder with the same layout. The last two print this output.
 
 ```text
 Patients who match: 66
@@ -118,7 +118,7 @@ Invoke-RestMethod "$base/api/v1/cohorts/presets/metformin-hba1c"
 Invoke-RestMethod "$base/api/v1/cohorts/query" -Method Post -ContentType 'application/json' -Body '{"lab":{"code":"4548-4","operator":"gt","value":"5.7","unit":"%"}}'
 ```
 
-A small group gets this answer. It is the same for every count from 0 to 9:
+A small group gets this answer. It is the same for every count from 0 to 9.
 
 ```json
 {"snapshot_id": "run-a1b2c3d4", "data_quality": "NO_REVIEW_FLAGS", "status": "suppressed", "count": null, "reason": "minimum_cohort_size"}
@@ -176,7 +176,7 @@ Hiding small counts does not stop every attack. Two allowed counts can differ by
 
 It refuses source files that did not make the dataset. It saves no result if the source or the dataset changes during the check.
 
-The **Cohort Correctness Certificate** is our own feature. It answers a judge's question: "was this exact number checked?"
+The **Cohort Correctness Certificate** is my own addition. It shows a judge if this exact number was checked.
 
 ```powershell
 & $python -m medsurance query --workspace $workspace --preset metformin-hba1c --certificate |
@@ -200,7 +200,7 @@ It compares the saved check with the dataset, question, rules, date shift and so
 | `verify`, whole command | 3 | 14.9 s | 15.4 s | 96 MB peak memory |
 | Official question over HTTP, warm server | 50 | 72 ms | 71 ms | 91 ms at the 95th percentile |
 
-We ran each measurement alone on one laptop: Intel i7-1165G7, 16 GB, Windows 11, Python 3.12.10, DuckDB 2.0.1. HTTP requests came one after the other. Small changes to `verify` came after its runs. These numbers do not predict another computer or larger data. [Method and all results](docs/benchmarks.md)
+I ran each measurement alone on one laptop with an Intel i7-1165G7, 16 GB and Windows 11. It used Python 3.12.10 and DuckDB 2.0.1. HTTP requests came one after the other. Small changes to `verify` came after its runs. These numbers do not predict another computer or larger data. [Method and all results](docs/benchmarks.md)
 
 ## Tests
 
@@ -209,15 +209,16 @@ We ran each measurement alone on one laptop: Intel i7-1165G7, 16 GB, Windows 11,
 & $python -m pytest -q
 ```
 
-The 468 tests use made-up patients only. They cover:
+The 468 tests use made-up patients only.
+| Area | What the tests try |
+|---|---|
+| Bad inputs | Wrong units, impossible dates, unknown patients, broken CSV files and repeated rows |
+| Boundaries | The 18th birthday, exactly 5.7%, the same day and the next day, and groups of 9 and 10 |
+| Failures | A process killed at five points during publication, a lost key and a changed source |
+| Requests | SQL text, unknown fields, large bodies and other host names, sent to a real local server |
+| Two methods | 600 random patients with damaged rows, where both methods must agree |
 
-- Bad inputs: wrong units, impossible dates, unknown patients, broken CSV files and repeated rows.
-- Boundaries: the 18th birthday, exactly 5.7%, the same day and the next day, and groups of 9 and 10.
-- Failures: a process killed at five points during publication, a lost key and a changed source.
-- Requests: SQL text, unknown fields, large bodies and other host names, sent to a real local server.
-- Two methods: 600 random patients with damaged rows, where both methods must agree.
-
-We also put wrong rules into copies of the code to see if a test fails. [Three such changes to the second method](docs/architecture.md#verification-limits) still pass the tests. The [test plan](docs/test-plan.md) links each risk to its test.
+I also put wrong rules into copies of the code to see if a test fails. [Three such changes to the second method](docs/architecture.md#verification-limits) still pass the tests. The [test plan](docs/test-plan.md) links each risk to its test.
 
 ## Known limits
 
@@ -232,13 +233,13 @@ Possible next steps are a query history, more reviewed unit conversions and a we
 
 ## AI use
 
-Ahmad used AI assistants to draft code, tests and documents, and to attack the result. AI made real mistakes, and tests or reviews found them. The [one-page submission](docs/design-and-ai-log.md) lists examples and what changed.
+I used AI assistants to draft code, tests and documents, and to attack the result. The AI made real mistakes, and tests or reviews found them. The [one-page submission](docs/design-and-ai-log.md) lists examples and what changed.
 
 ## Documents
 
 | Document | Read it for |
 |---|---|
-| [One-page submission](docs/design-and-ai-log.md) | Design, limits, what we left out, AI log |
+| [One-page submission](docs/design-and-ai-log.md) | Design, limits, what I left out, AI log |
 | [Two-minute demo](docs/demo.md) | The answer and the bad input tests |
 | [API and query commands](docs/api.md) | Filters, answers and errors |
 | [Architecture](docs/architecture.md) | Diagrams of each part |

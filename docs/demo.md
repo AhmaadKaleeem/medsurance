@@ -10,11 +10,11 @@ Use the [README commands](../README.md#quick-start-on-windows) to install, inges
 
 | Time | Show | Expected result |
 |---|---|---|
-| 0:00–0:20 | Name the four files and show the aggregate ingestion summary | Accepted, rejected, and duplicate records with reason codes |
-| 0:20–0:45 | Run the official query and show the earlier verifier output | `Patients who match: 66`, `PASS`, and membership `MATCH` |
-| 0:45–1:05 | Request the official REST preset | HTTP 200, released count `66` |
-| 1:05–1:45 | Send three bad requests and one rare diagnosis | Three HTTP 422 errors, then a suppressed count |
-| 1:45–2:00 | Display selected certificate fields | `PASS`, `MATCH`, shifted membership `MATCH`. Explain the saved audit scope |
+| 0 to 20 s | Name the four files and show the aggregate ingestion summary | Accepted, rejected, and duplicate records with reason codes |
+| 20 to 45 s | Run the official query and show the earlier verifier output | `Patients who match: 66`, `PASS`, and membership `MATCH` |
+| 45 to 65 s | Request the official REST preset | HTTP 200, released count `66` |
+| 65 to 105 s | Send three bad requests and one rare diagnosis | Three HTTP 422 errors, then a suppressed count |
+| 105 to 120 s | Display selected certificate fields | `PASS`, `MATCH`, shifted membership `MATCH`. Explain the saved audit scope |
 
 ## Commands
 

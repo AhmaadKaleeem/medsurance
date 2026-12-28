@@ -4,7 +4,7 @@
 
 This page records how long Medsurance takes and how much memory it uses. Loading, checking, protecting, publishing and answering have results. The numbers come from one laptop and a few runs. They show the size of the cost, not a guaranteed speed.
 
-## Stage 5: the controlled benchmark
+## Stage 5, the controlled benchmark
 
 Measured on 28 December 2026. These are the current results for loading, checking and answering. No test ran at the same time, and one measurement ran after the other. The processor load was 25% before the start and 15% after the end, from other programs.
 
@@ -50,7 +50,7 @@ Measured on 28 December 2026. These are the current results for loading, checkin
 - The drug rule of the second method changed after these `verify` runs. The change adds a few text checks for each medication row. A later change reads the active dataset once more before it saves the result.
 - Do not read a speed gain from a comparison with the older tables below. Their conditions were different.
 
-## Stage 4: answer a question
+## Stage 4, answer a question
 
 Measured on 28 December 2026 on the published dataset. This was a first look. The Stage 5 table is the current one. One client sent one request at a time to the real `serve` command.
 
@@ -110,7 +110,7 @@ A small made-up dataset was published while other programs asked questions witho
 - A publisher waits for up to 30 seconds. With more or slower readers it could fail, and the old dataset would stay active. This was not seen and not ruled out.
 - The connection limit is set to 16. With Uvicorn 0.58.0, 14 idle connections and one request gave 200. 15 idle connections and one request gave 503.
 
-## Stage 3: protect and publish
+## Stage 3, protect and publish
 
 Measured on 28 December 2026. This is the current result for loading. It covers the full command, from the source files to the active dataset. Date shift was off.
 
@@ -128,7 +128,7 @@ The published file was 45,101,056 bytes, about 43 MB, after the last run.
 
 **The laptop was busy.** Other programs ran, and the times rose from run to run. Stage 2 code took 22.55 s and 774 MB between runs 1 and 2. Its earlier times were 17.96 s to 18.68 s. Do not compare the Stage 3 times with those earlier times.
 
-The row counts are the same as in Stage 2: 1,847,174 accepted, 42,609 rejected, 1,249 repeated and 0 failed. The two new rules, `INVALID_CODE` and `IMPLAUSIBLE_AGE`, found no row in this source.
+The row counts are the same as in Stage 2, with 1,847,174 accepted, 42,609 rejected, 1,249 repeated and 0 failed. The two new rules, `INVALID_CODE` and `IMPLAUSIBLE_AGE`, found no row in this source.
 
 These checks ran on the published file. A separate program compared it with the raw source.
 
@@ -146,7 +146,7 @@ A search of the bytes can miss text that DuckDB compressed. The first check read
 
 **Date shift.** One more run used `--date-shift` with the same key. All 3,539 patients moved by 1 to 180 days, forward or back. After the shift was undone, 0 rows differed in the four tables, ages included. This alone does not prove that the group stays the same. Stage 5 compared the patients, and they are the same.
 
-The base is commit `6bf0c53` with uncommitted changes, in these files:
+The base is commit `6bf0c53` with uncommitted changes, in these files.
 
 | File | Blob |
 |---|---|
@@ -157,9 +157,9 @@ The base is commit `6bf0c53` with uncommitted changes, in these files:
 | `src/medsurance/storage/candidate.py` | `ffed489` |
 | `src/medsurance/storage/workspace.py` | `8a17dd8` |
 
-## Stage 2: load and check
+## Stage 2, load and check
 
-Measured on 28 December 2026. Stage 3 now includes this work. It covers the full command: load, remove repeated rows, check the rules and normalize the values.
+Measured on 28 December 2026. Stage 3 now includes this work. It covers the full command, which loads, removes repeated rows, checks the rules and normalizes the values.
 
 | Measure | Result | Runs |
 |---|---|---:|
@@ -183,17 +183,17 @@ Accepted, rejected, repeated and failed rows add up to the input for each file.
 
 | Rule | Rows | Effect |
 |---|---:|---|
-| `NEGATIVE_DURATION`: a medication stops before it starts | 70 | Rejected |
-| `DRUG_CONFLICT`: the code and the text name different drugs | 175 | Rejected |
-| `SUSPECTED_UNIT_MISMATCH`: globulin in `g/L` | 12,773 | Rejected |
-| `IMPLAUSIBLE_VALUE`: total protein above 20 `g/dL` | 12,773 | Rejected |
-| `UNSUPPORTED_UNIT`: no safe conversion | 14,670 | Rejected |
-| `UNREVIEWED_TEXT`: ECG reports and unlisted text | 2,148 | Rejected |
-| `AFTER_DEATH`: event after the death date | 2,178 | Kept |
+| `NEGATIVE_DURATION`, a medication stops before it starts | 70 | Rejected |
+| `DRUG_CONFLICT`, the code and the text name different drugs | 175 | Rejected |
+| `SUSPECTED_UNIT_MISMATCH`, globulin in `g/L` | 12,773 | Rejected |
+| `IMPLAUSIBLE_VALUE`, total protein above 20 `g/dL` | 12,773 | Rejected |
+| `UNSUPPORTED_UNIT`, no safe conversion | 14,670 | Rejected |
+| `UNREVIEWED_TEXT`, ECG reports and unlisted text | 2,148 | Rejected |
+| `AFTER_DEATH`, event after the death date | 2,178 | Kept |
 
 A second program in plain Python applied the same rules again. It found 0 differences in 1,891,032 rows. It uses the same drug, unit and category lists, so it does not prove that the lists are right.
 
-The base is commit `ba8f70c` with uncommitted changes, in these files:
+The base is commit `ba8f70c` with uncommitted changes, in these files.
 
 | File | Blob |
 |---|---|
@@ -202,7 +202,7 @@ The base is commit `ba8f70c` with uncommitted changes, in these files:
 | `src/medsurance/validation/checks.py` | `ab925e5` |
 | `src/medsurance/validation/catalog.py` | `53aa7e3` |
 
-The first version of these rules rejected 16,868 rows. The review rejected 25,741 more: 12,773 globulin, 12,773 total protein, 175 drug conflicts and 30 enzyme results, less 10 globulin rows that are now accepted.
+The first version of these rules rejected 16,868 rows. The review rejected 25,741 more. They are 12,773 globulin, 12,773 total protein, 175 drug conflicts and 30 enzyme results, less 10 globulin rows that are now accepted.
 
 ## Stage 1 after the loading fixes
 
@@ -220,7 +220,7 @@ All 1,891,032 rows loaded, 0 failed and 0 blank lines were found. The row counts
 
 **Memory is higher than before.** The record check alone used 26 MB on `observations.csv`. DuckDB alone used 202 MB on that file with parallel reading and 419 MB without it. Parallel reading lost rows and added false rows in the review, so it stays off.
 
-A process outside the command read the peak memory. The base is commit `15a2b33` with uncommitted changes, in these files:
+A process outside the command read the peak memory. The base is commit `15a2b33` with uncommitted changes, in these files.
 
 | File | Blob |
 |---|---|
@@ -244,7 +244,7 @@ Measured on 28 December 2026.
 
 Here, 1 MB of memory or disk is 1,048,576 bytes.
 
-**Input:** the organizer's synthetic dataset, 340,933,852 bytes in four files.
+**Input.** The organizer's synthetic dataset, 340,933,852 bytes in four files.
 
 | File | Rows loaded | Rows failed |
 |---|---:|---:|
