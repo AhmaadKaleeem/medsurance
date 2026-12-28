@@ -2,7 +2,7 @@
 
 Medsurance counts the patients who match a study question, without showing who they are.
 
-For the hackathon's research question, the answer is **66 patients**. A second program reads the original files again with its own code and finds the same 66 people.
+For [the research question it was built around](#the-question-and-the-answer), the answer is **66 patients**. A second program reads the original files again with its own code and finds the same 66 people.
 
 Researchers often need only a number from patient records, but the files also hold names, addresses and ID numbers. They have repeated rows, blank fields and lab results in mixed units too, and any of these can change the number without causing an error. Medsurance checks every row, saves a reason for each one it removes, and replaces the real IDs with made-up ones. If fewer than 10 patients match a question, it hides the count.
 
@@ -19,7 +19,7 @@ It runs on one computer with Python and DuckDB. You ask questions from the comma
 
 The times come from one laptop. See [benchmarks](#benchmarks).
 
-I built this for Problem 3 of the Dumroo Hackathon 2026. The patients are synthetic, which means computer-made. The data is the Coherent Data Set from MITRE (CC BY 4.0), supplied by the organizers.
+The patients are synthetic, which means computer-made. The data is the Coherent Data Set from MITRE (CC BY 4.0), supplied for Problem 3 of the Dumroo Hackathon 2026.
 
 **Where to look**
 
@@ -29,6 +29,7 @@ I built this for Problem 3 of the Dumroo Hackathon 2026. The patients are synthe
 | How to run it | [Quick start](#quick-start-on-windows) |
 | What happened to bad data | [Rejected rows and bad inputs](#rejected-rows-and-bad-inputs) |
 | How patients are protected | [Privacy](#privacy) |
+| Why you can trust the answer | [Check the answer yourself](#check-the-answer-yourself) |
 | What it cannot do | [Known limits](#known-limits) |
 | Where AI helped and where it was wrong | [AI use](#ai-use) |
 
@@ -71,7 +72,7 @@ $source = '..\coherent-clinical-data-csv'
 $workspace = '..\medsurance-workspace'
 ```
 
-If you have the organizer's zip file, unzip it first. Change the path to your download.
+If you have the data as a zip file, unzip it first. Change the path to your download.
 
 ```powershell
 Expand-Archive -Path "$HOME\Downloads\coherent-clinical-data-csv.zip" -DestinationPath ..
@@ -261,6 +262,47 @@ count verification_status membership date_shift_membership
 
 It compares the saved check with the dataset, question, rules, date shift and source files. If one differs, the status is `STALE`. If there was no check, or for another question, the status is `UNVERIFIED`. The full output holds hashes of the source files, so keep it private.
 
+## Check the answer yourself
+
+You do not have to trust my second program. These are three ways to test the answer.
+
+**1. Count it without Medsurance.** This query reads the CSV files directly and uses no Medsurance code. It also finds metformin by its name, so it does not depend on my drug list.
+
+```powershell
+@'
+import sys, duckdb
+patients, conditions, medications, observations = (
+    f"read_csv('{sys.argv[1]}/{name}.csv', all_varchar=true)"
+    for name in ("patients", "conditions", "medications", "observations")
+)
+print(duckdb.sql(f"""
+    WITH first_metformin AS (
+        SELECT PATIENT, min(left("START", 10)::DATE) AS day
+        FROM {medications} WHERE DESCRIPTION ILIKE '%metformin%' GROUP BY PATIENT
+    )
+    SELECT count(DISTINCT p.Id) AS patients
+    FROM {patients} p
+    JOIN first_metformin m ON m.PATIENT = p.Id
+    JOIN {conditions} c ON c.PATIENT = p.Id AND c.CODE = '44054006'
+    JOIN {observations} o ON o.PATIENT = p.Id AND o.CODE = '4548-4'
+    WHERE p.BIRTHDATE::DATE + INTERVAL 18 YEAR <= m.day
+      AND left(o.DATE, 10)::DATE > m.day
+      AND o.UNITS = '%' AND o.VALUE::DOUBLE > 5.7
+""").fetchall()[0][0])
+'@ | & $python - $source
+```
+
+It prints 66. This short query skips the row checks, so use it only to compare the result.
+
+**2. Read the second program.** [reference.py](src/medsurance/verification/reference.py) uses Python's `csv` module and no SQL. It shares only the reviewed drug and unit lists and one error type with the main program, and a test fails if it starts to share more.
+
+**3. Try to fool it.** The tests put wrong rules into the main query and expect `verify` to report `FAIL`. They also build two groups with the same count but different patients, and that must fail too.
+
+```powershell
+& $python -m pip install -e ".[dev]"
+& $python -m pytest -q tests/test_verification.py
+```
+
 ## Benchmarks
 
 | Operation | Runs | Mean | Median | Other |
@@ -297,7 +339,7 @@ I also put wrong rules into copies of the code to see if a test would fail. [Thr
 - Only the research question has a second check.
 - Some valid rows are rejected, because I had no reviewed conversion for their unit. Counts for eGFR, globulin and total protein can be too low. A number written like `6.1E+00` is rejected too.
 - A person who can edit the private folder can change the saved check behind the certificate.
-- This is a hackathon project that runs on one computer with synthetic data. It is not a medical or legal guarantee of privacy.
+- It runs on one computer and was tested with synthetic data only. It is not a medical or legal guarantee of privacy.
 
 If I continue, I would add a query history, more reviewed unit conversions and a web page. None of them exists today.
 
