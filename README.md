@@ -59,12 +59,20 @@ $python = '.\.venv\Scripts\python.exe'
 
 **2. Point to the data**
 
-Unzip the organizer's download next to the `medsurance` folder, not inside it. The workspace is a private folder that Medsurance creates.
+Use the folder that holds the four CSV files. It can be anywhere outside the `medsurance` folder.
 
 ```powershell
 $source = '..\coherent-clinical-data-csv'
 $workspace = '..\medsurance-workspace'
 ```
+
+If you have the organizer's zip file, unzip it first. Change the path to your download.
+
+```powershell
+Expand-Archive -Path "$HOME\Downloads\coherent-clinical-data-csv.zip" -DestinationPath ..
+```
+
+This makes `..\coherent-clinical-data-csv` with the four files inside. If your files are in another folder, set `$source` to that folder. The workspace is a private folder that Medsurance creates.
 
 **3. Load, ask and check**
 
