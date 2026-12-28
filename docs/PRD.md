@@ -4,11 +4,11 @@
 
 Medsurance helps a researcher count the patients who match a study question. It takes four messy data files, cleans them, and returns only a count. It hides the count when fewer than 10 patients match.
 
-This page lists what we must build, what is optional, and how we decide that each part is finished. Nothing on this page is a claim that the code exists.
+This page lists what we must build, what is optional, and how we decide that each part is finished. Nothing on this page is a claim that the code exists. The [README](../README.md) says what works.
 
 ## Document status
 
-**Version:** 1.0, frozen core scope | **Owner:** Ahmad Kaleem Bhatti | **Status:** approved architecture, implementation pending
+**Version:** 1.0, frozen core scope | **Owner:** Ahmad Kaleem Bhatti | **Status:** approved plan, built. The README gives the current state
 
 ## 1. Product
 Medsurance is a local-first clinical cohort research engine. A data operator imports four messy synthetic clinical CSVs; a researcher submits controlled eligibility filters and receives a distinct patient count only if disclosure policy permits it. The problem is not visualization: it is proving a cohort was calculated correctly without disclosing identities or silently losing clinical evidence.

@@ -4,9 +4,55 @@
 
 This page records how long Medsurance takes and how much memory it uses. Loading, checking, protecting, publishing and answering have results. The numbers come from one laptop and a few runs. They show the size of the cost, not a guaranteed speed.
 
+## Stage 5: the controlled benchmark
+
+Measured on 28 December 2026. These are the current results for loading, checking and answering. No test ran at the same time, and one measurement ran after the other. The processor load was 25% before the start and 15% after the end, from other programs.
+
+| Item | Value |
+|---|---|
+| Laptop | Lenovo 20XXS1RV00, Intel Core i7-1165G7 with 4 cores, 16 GB, on mains power, "Balanced" power plan |
+| Software | Windows 11 build 26300, Python 3.12.10, DuckDB 2.0.1 |
+| Data | The supplied source, 341 MB. The dataset file has 45 MB |
+
+**Whole commands, 3 runs each**
+
+| Command | Fastest | Mean | Median | Slowest | Peak memory |
+|---|---:|---:|---:|---:|---:|
+| `ingest` | 32.5 s | 37.0 s | 37.7 s | 40.9 s | 958 MB |
+| `verify` | 13.8 s | 14.9 s | 15.4 s | 15.7 s | 96 MB |
+
+**One question over HTTP, one after the other**
+
+| Question | Requests | Fastest | Mean | Median | p95 | Slowest |
+|---|---:|---:|---:|---:|---:|---:|
+| Official, first request of a new server | 10 | 101 ms | 135 ms | 116 ms | 308 ms | 308 ms |
+| Official | 50 | 60 ms | 72 ms | 71 ms | 91 ms | 92 ms |
+| Lab only | 50 | 54 ms | 68 ms | 65 ms | 83 ms | 88 ms |
+| Diagnosis only | 50 | 32 ms | 44 ms | 47 ms | 55 ms | 61 ms |
+| Medication only | 50 | 35 ms | 48 ms | 48 ms | 60 ms | 62 ms |
+| Unknown diagnosis, hidden count | 50 | 31 ms | 43 ms | 46 ms | 55 ms | 64 ms |
+
+**The same questions without HTTP**
+
+| Question | Requests | Fastest | Mean | Median | p95 | Slowest |
+|---|---:|---:|---:|---:|---:|---:|
+| Official | 50 | 55 ms | 66 ms | 63 ms | 85 ms | 90 ms |
+| Lab only | 50 | 56 ms | 74 ms | 69 ms | 88 ms | 297 ms |
+| Diagnosis only | 50 | 33 ms | 47 ms | 41 ms | 69 ms | 72 ms |
+| Medication only | 50 | 37 ms | 52 ms | 52 ms | 65 ms | 69 ms |
+| Unknown diagnosis, hidden count | 50 | 35 ms | 49 ms | 48 ms | 57 ms | 57 ms |
+
+- A new server needed 1.0 s to start. This time is not in the first-request row. Its peak memory was 186 MB.
+- Three requests came before each row of 50 and are not in it. With 10 requests, the p95 is the slowest one.
+- "New server" means a new process. Windows could still have the file in memory, so this is not a start after a reboot.
+- "Without HTTP" includes the lock, opening the file and the query. The difference to HTTP is smaller than the normal change between runs.
+- The goals were a mean below 300 ms and a p95 below 1 s. Every question met both, so no index was added.
+- The drug rule of the second method changed after these `verify` runs. The change adds a few text checks for each medication row. A later change reads the active dataset once more before it saves the result.
+- Do not read a speed gain from a comparison with the older tables below. Their conditions were different.
+
 ## Stage 4: answer a question
 
-Measured on 28 December 2026 on the published dataset. This is a first look, not the full benchmark of Stage 5. One client sent one request at a time to the real `serve` command.
+Measured on 28 December 2026 on the published dataset. This was a first look. The Stage 5 table is the current one. One client sent one request at a time to the real `serve` command.
 
 | Query | First request | Median of the next 20 | Slowest of the next 20 |
 |---|---:|---:|---:|
@@ -98,7 +144,7 @@ These checks ran on the published file. A separate program compared it with the 
 
 A search of the bytes can miss text that DuckDB compressed. The first check reads the values themselves, so it does not have this limit.
 
-**Date shift.** One more run used `--date-shift` with the same key. All 3,539 patients moved by 1 to 180 days, forward or back. After the shift was undone, 0 rows differed in the four tables, ages included. This does not prove that the cohort stays the same. Stage 5 does that check.
+**Date shift.** One more run used `--date-shift` with the same key. All 3,539 patients moved by 1 to 180 days, forward or back. After the shift was undone, 0 rows differed in the four tables, ages included. This alone does not prove that the group stays the same. Stage 5 compared the patients, and they are the same.
 
 The base is commit `6bf0c53` with uncommitted changes, in these files:
 
@@ -220,9 +266,9 @@ These are proposed goals from the [product requirements](PRD.md). They are not r
 
 | Target | Goal | Measured |
 |---|---|---|
-| Mean time for an HTTP query | Below 300 ms | Not yet, the query stage does not exist |
-| 95th percentile time for an HTTP query | Below 1 s | Not yet, the query stage does not exist |
-| Time from source files to active dataset | No goal set | See Stage 3 |
+| Mean time for an HTTP query | Below 300 ms | Met. The official question took 72 ms |
+| 95th percentile time for an HTTP query | Below 1 s | Met. The official question took 91 ms |
+| Time from source files to active dataset | No goal set | 37.0 s mean, see Stage 5 |
 
 ## Method
 

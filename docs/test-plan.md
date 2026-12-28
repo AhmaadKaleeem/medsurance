@@ -4,13 +4,13 @@
 
 This page lists the ways Medsurance could give a wrong or unsafe answer, and the test for each one. Examples are a lab test in the wrong unit, an impossible date, and a question that points to one person.
 
-A second, separate program will also work out the main answer. If the two programs find different patients, we investigate before we trust the result.
+A second, separate method also works out the main answer from the source files. If the two methods find different patients, we investigate before we trust the result.
 
 `ING` tests cover loading, `Q` queries, `P` privacy, `S` date shifting, `A` safe updates and `V` the final comparison.
 
 ## Document status
 
-Automated tests exist for ING-01 to ING-17, Q-01 to Q-27, P-01, P-02, P-04 to P-06h, P-08 to P-11, S-01, S-02 and A-01 to A-05. P-03 is tested for the published file, the audits and the command output. For the API, only the errors and the list of endpoints are tested. The run reports a rejected metformin row (ING-12e), but the verification part of that case does not exist yet. All other cases are planned, not executed. Use pytest, tmp_path, FastAPI TestClient/httpx, standard-library reference. Generate small local fixtures from organizer data; do not commit source or derived patient data, only fixture generator code and assertions. Never use real patient data.
+Automated tests exist for ING-01 to ING-17, Q-01 to Q-27, P-01, P-02, P-04 to P-06h, P-08 to P-11, P-07, S-01 to S-04, A-01 to A-05 and V-01 to V-10. P-03 is tested for the published file, the audits and the command output. For the API, only the errors and the list of endpoints are tested. Stage 5 recorded V-02 on the supplied data and repeated the CLI workflow on two smaller same-layout folders. The release run recorded 468 passing tests. See the [verification limits](architecture.md#verification-limits). Use pytest, tmp_path, FastAPI TestClient/httpx, standard-library reference. Generate small local fixtures from organizer data; do not commit source or derived patient data, only fixture generator code and assertions. Never use real patient data.
 
 | ID | Input / condition | Expected assertion |
 |---|---|---|
@@ -112,20 +112,25 @@ Automated tests exist for ING-01 to ING-17, Q-01 to Q-27, P-01, P-02, P-04 to P-
 | V-01 | Manual fixture and independent reference | Exact expected membership |
 | V-02 | Real organizer source | Fresh profile, conservation, no orphans, reviewed mapping, reference membership equals production |
 | V-03 | Changed source fingerprint | New snapshot, stable patient aliases in same namespace; fresh expected count |
+| V-04 | Same count, but one different patient | FAIL |
+| V-05 | One wrong rule in the production query | FAIL |
+| V-06 | A rejected record that could change the answer | REVIEW_REQUIRED, also if only one method sees it |
+| V-07 | Other, changed or unknown source files | Refuse; save no result |
+| V-08 | The source or dataset changes during the check | Refuse; save no result |
+| V-09 | A group of 0, 1, 9, 10 or 11 patients | The same output and the same saved fields; no count |
+| V-10 | Random damaged rows, 600 patients, three fixed seeds | Both methods find the same patients |
 
 Demo five priority cases ING-15, ING-12, ING-10, P-04, P-05; official minimum three. Show safe audit summaries, not source rows.
 
 ## Independent verifier
-Read patients with Python CSV and dates into validated ID/DOB mapping; scan conditions for target code; independently select earliest metformin per patient before age; apply calendar age; scan HbA1c for code, valid % decimal strictly >5.7 and later written day. Set intersection. Do not import production SQL or age function. Manual fixture anchors truth. On actual input compare reference raw membership to production alias set via temporary private crosswalk; only match status leaves workspace. Document rejected query-critical evidence and resolve legitimate differences without forcing any earlier result. If verification not run, report NOT_RUN; mismatch FAIL and investigate. No public IDs/membership hashes.
+
+It is built. The technical design explains it in "How the second check works now (Stage 5)". The hand-made patients in `tests/test_verification.py` come first. Their expected results were worked out from the rules, not from a program.
+
+`python -m medsurance verify` gives `PASS`, `REVIEW_REQUIRED` or `FAIL`. If nobody ran it, the state is "not checked".
 
 ## Benchmark
 First correctness. Record laptop OS CPU/RAM, Python/DuckDB versions, private dataset fingerprint, workload and config. Cold fresh process (separately startup/open), warm 3 warmup calls then 30 sequential repeats each of official, lab-only, diagnosis-only, medication-only and a suppressed fixture. perf_counter elapsed, mean/median/nearest-rank p95, sample size/errors; ingestion time, rows/s, DB size, peak process RSS if reliable (otherwise unavailable). SQL vs HTTP separately. Proposed goals mean HTTP <300 ms and p95 <1s, not measured results. EXPLAIN ANALYZE privately if slow, one change at time, repeat same workloads and membership checks. No index or speed claim without evidence.
 
-| Case | n | Mean ms | p50 ms | p95 ms | Errors | Notes |
-|---|---:|---:|---:|---:|---:|---|
-| Cold official | TBD | TBD | TBD | TBD | TBD | |
-| Warm official | TBD | TBD | TBD | TBD | TBD | |
-| Lab only | TBD | TBD | TBD | TBD | TBD | |
-| Diagnosis only | TBD | TBD | TBD | TBD | TBD | |
+The results are in [benchmarks.md](benchmarks.md).
 
 Record exact command, actual exit/results, sanitized evidence and date/environment. Track failures and corrections. Fresh install and git tracked-file review before submission. Never claim legal compliance or anonymization; document combined-query risk.

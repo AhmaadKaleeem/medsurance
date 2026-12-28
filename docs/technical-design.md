@@ -6,11 +6,11 @@ This page explains how the parts of Medsurance fit together. Data moves one way:
 
 Two rules shape the design. Real identities never reach the data that answers questions. New data replaces old data only after every check passes.
 
-The rest of this page is for engineers. It describes the plan, and the code can still differ.
+The rest of this page is for engineers. Sections with "now" in the title describe the code. The other sections are the plan, and the code can differ.
 
 ## Document status
 
-Version 1.0 | Frozen ADRs 01–07 govern. This is a proposed concrete implementation, not executed code.
+Version 1.0 | Frozen ADRs 01–07 govern. This page started as the plan. The [architecture](architecture.md) shows the parts that exist.
 
 ## 1. Runtime and boundaries
 Python 3.12, DuckDB, FastAPI, Pydantic, Uvicorn, pytest. The API tests use a real local server and the standard HTTP client, so httpx is not needed. Standard library for CSV reference, HMAC, secrets, date parsing, pathlib, argparse and timing. The lock between processes uses SQLite from the standard library. Pin verified dependency versions after local setup; no version claims before testing. No Polars/pandas dependency in production. One codebase, vertical modules:
@@ -23,15 +23,13 @@ medsurance/
   src/medsurance/
     __main__.py
     cli.py
-    config.py
     ingestion/       # source resolution and staged reads
     validation/      # classification and rule maps
     privacy/         # identity aliases, age/date transforms
     storage/         # candidate, publish, read-only snapshot
     queries/         # models, reviewed SQL, service
     api/             # FastAPI transport
-    verification/   # independent reference and benchmarks
-    certificates/   # evidence and release-safe serialization
+    verification/    # second method, comparison and certificate
   tests/             # small fixture generators, unit and integration
 ```
 Keep pure rules separate from side effects. Small modules only as necessary; no abstract repositories by default. A single application service orchestrates CLI and REST query responses.
@@ -130,7 +128,7 @@ Before step 5 ends, readers get the old dataset. After it, they get the new one.
 - `--date-shift` moves all dates of one patient by the same number of days, from -180 to 180 and never 0. The number comes from the key, in its own domain. It is not saved.
 - If a shifted date is outside the years 1 to 9999, the run stops. No date is clipped.
 - `dataset_meta.dates_shifted` shows if the option was on. It is off by default.
-- Stage 5 must still compare the cohort with and without the shift.
+- `verify` also works on a shifted dataset, because an alias does not depend on the shift.
 
 ## 3. Raw source layout
 Observed headers; verify upon obtaining actual source. Required files and analytic fields:
@@ -157,7 +155,7 @@ This is the schema in `src/medsurance/storage/candidate.py`. Each alias must hav
 - `death_recorded` is true when the source has a death date, also when the date is not readable. Then `death_date` is empty.
 - There is no `event_id`. No query needs it, and a number in source order would link a row to the source.
 - There is no foreign key. A query before the commit checks that each event has a patient.
-- The verification state is not saved here. Stage 5 decides how to record it.
+- The verification result is not saved here. It is in the private file `audits/<snapshot_id>/verification.json`.
 
 If a verified combination medication requires multiple ingredients, use private medication_ingredients(event_id, ingredient) relation and query EXISTS; do not blindly split brand/description. For MVP organizer source metformin is code 860975, verify all known code descriptions. Unknown codes are handled by explicit unmapped/quarantine rule; supported new codes only after reviewed mapping. For unit mapping, build minimal version-controlled registry from distinct actual code/unit pairs. Store code + canonical unit + verified conversion (affine formula if needed); no guess, no universal mass/mole conversion. All HbA1c rows previously observed in %. Do not normalize qualitative text into a number. Retain only reviewed non-identifying categorical values; exclude/quarantine unreviewed free text, audit affected rows. Do not persist original clinical free-text descriptions if not reviewed. Clinical codes remain taxonomy, not identifiers. Stable opaque aliases for direct ID/name/address values retained as required, including names/address and ID numbers; optional absent fields remain NULL; discard unnecessary geographic and financial fields. Namespace and identifier type domain separated; name/address aliases can scope to patient to reduce cross-patient linkage. No raw identity map in published DB. Full HMAC digest avoids truncation concerns; assert no collisions across distinct identities. Derive shift in separate HMAC domain (-180..-1,+1..+180); apply to birth/death/start/stop/observation date. No shift to original age.
 
@@ -236,7 +234,7 @@ Other rules:
 - There is no earliest birth year and no limit at today's date. A wrong year, such as 0001 or 2999, passes if the dates are in order. This is a known limit.
 - The drug text check finds a second drug after a slash, but not after "and". The code still gives the name.
 - The category list holds terms that at least two patients share. A new valid term is rejected until someone reviews it.
-- A number can have 18 digits before the decimal point and 20 after it. A longer number is rejected, not rounded.
+- A number can have 18 digits before the decimal point and 20 after it. A longer number is rejected, not rounded. A number with an exponent, such as `6.1E+00`, is also rejected.
 - Compare a result with a decimal threshold, not a floating-point one. A floating-point 5.7 is not exactly 5.7.
 - In `valid_patients`, `death_text` with no `death_date` means an unknown death date. The published `death_recorded` column keeps that difference.
 
@@ -320,26 +318,56 @@ Stronger protection needs more than one of these, and each has a cost:
 
 None of these is built. Use synthetic data only.
 
-**What is not here yet.** The answer has no certificate, and no independent method has checked the count. `GET /api/v1/datasets/status` has no row totals, because the total of a small dataset could reveal a count.
+### How the second check works now (Stage 5)
+
+`verify` answers the official question again and compares the patients. It is in `src/medsurance/verification/`.
+
+| File | What it does |
+|---|---|
+| `reference.py` | Reads the four source files and works out the group. It uses only the Python standard library |
+| `compare.py` | Compares that group with the group of the published dataset |
+
+**What the two methods share.** `reference.py` has its own reading of dates, numbers, ages, codes and drug names. It shares five lists of facts from `catalog.py`: drug names, drug texts, lab units, observation categories and the ECG code. It also shares the error class. A test fails if it imports more. A wrong fact in a shared list would be wrong in both methods.
+
+**How the comparison works**
+
+1. Read the group and the public answer from the published dataset.
+2. Compare the SHA-256 of the source files with `audits/<snapshot_id>/source.json`. Each load writes that file. Stop if they differ.
+3. Work out the group again from the source files.
+4. Turn the patient IDs into aliases with the workspace key, in memory.
+5. Compare the two sets, and compare the public answer with the privacy rule.
+6. Stop with `CHANGED_DURING_CHECK` if the source or the active dataset changed.
+7. Save the result in `audits/<snapshot_id>/verification.json`.
+
+- Only one check of a dataset runs at a time. A new check first deletes the old result, so an old `PASS` cannot outlive a failed check.
+- The files are hashed before and after the reading. A change that is undone between the two hashes is not seen. Do not edit the source during a check.
+- Step 2 also protects small groups. Without it, a person could edit the source and use the result to test who is in a hidden group.
+- The saved file names the source files, dataset, rules, question and program version. It has no count, no patient, and no hash of the patients. The verifier stores file hashes in its private audit. The local CLI certificate can also include them. Do not share raw certificate output.
+- The result is for the official question only. It says nothing about other filters.
+- Two known differences end in `FAIL`, never in a wrong `PASS`. One is the Turkish letter `İ` (U+0130) in a drug text. The other is a future list entry for a drug that combines metformin with another ingredient. The supplied data has neither.
+- `PASS` is not proof that the source is true. It means that two methods agree on what the source says.
+
+The certificate is available via the CLI. `GET /api/v1/datasets/status` has no row totals, because the total of a small dataset could reveal a count.
 
 ## 7. API contract
-See [api.md](api.md) for what the API does now. This section holds the plan, and the certificate in it is not built.
+See [api.md](api.md) for what the API does now. The API serves aggregate results. The certificate is a local CLI command.
 
 POST /api/v1/cohorts/query, Content-Type application/json:
 ```json
 {"diagnosis_code":"44054006","medication":"metformin","minimum_age_at_first_medication":18,"lab":{"code":"4548-4","operator":"gt","value":5.7,"unit":"%"},"lab_timing":"after_first_medication"}
 ```
 GET /api/v1/cohorts/presets/metformin-hba1c uses identical service and QuerySpec. GET /health readiness (200 ready; 503 no active dataset); GET /api/v1/catalog approved codes/ingredients/unit/operator lists, no counts; GET /api/v1/datasets/status safe ingest summary, no source paths/keys, no patient IDs.
-The two dataset fields that are now in each answer are in api.md. Success 200: {"status":"released","count":120,"certificate":{...}} (made-up count, illustrative only). Suppression 200: {"status":"suppressed","count":null,"reason":"minimum_cohort_size"}; omit certificate unless safely redacted. Same shape for 0–9; no exact internal count/membership via log/error/headers/debug. Invalid request 422 with fixed safe error code/message (no raw Pydantic input/context); no snapshot 503; unexpected failure 500 generic. No raw stack trace. CLI uses same release service, not bypass. Use parameterized SQL, strict request limits and safe exceptions, not frontend validation as defense.
+The two dataset fields that are now in each answer are in api.md. A released response has status 200 and a count. A suppressed response also has status 200 and uses a null count. Same shape for 0–9; no exact internal count/membership via log/error/headers/debug. Invalid request 422 with fixed safe error code/message (no raw Pydantic input/context); no snapshot 503; unexpected failure 500 generic. No raw stack trace. CLI uses same release service, not bypass. Use parameterized SQL, strict request limits and safe exceptions, not frontend validation as defense.
 
-## 8. Certificate contract (bonus)
-Safe fields: snapshot_id (opaque), rules/schema/query version, query preset id, data_conservation PASS/FAIL/NOT_RUN, integrity check, verification PASS/FAIL/NOT_RUN, privacy decision, date_shift_invariance PASS/FAIL/NOT_RUN or NOT_APPLICABLE. Official independent comparison only marked PASS if run against same snapshot/spec and matched memberships; other filters NOT_RUN unless actually verified. Dataset content fingerprint internal by default; no membership hash or small count. Public certificate may include released aggregate count only; suppressed response safest omit certificate. Not cryptographic proof or regulatory certificate.
+## 8. Local certificate
 
-## 9. CLI interface (implement, then verify)
+`query --certificate` returns JSON with the same release decision as the normal query. The snapshot, canonical query, source fingerprints, rule version, and shift setting must match the saved verification record. A `PASS` can include membership agreement and, when enabled and checked, shifted membership agreement. An unrelated query returns `UNVERIFIED`. The certificate relies on the local audit and does not authenticate the executable. See [certificate assembly and verification limits](architecture.md#certificate-assembly).
+
+## 9. CLI interface
 ```powershell
-python -m medsurance ingest --source "D:\\data\\coherent-clinical-data-csv" --workspace "D:\\private\\medsurance"
-python -m medsurance query --preset metformin-hba1c --workspace "D:\\private\\medsurance"
-python -m medsurance serve --workspace "D:\\private\\medsurance" --port 8000
+python -m medsurance ingest --source $source --workspace $workspace
+python -m medsurance query --preset metformin-hba1c --workspace $workspace
+python -m medsurance serve --workspace $workspace --port 8000
 python -m pytest -q
 ```
-Optional --date-shift (default off until bonus tested), verify, benchmark and safe ZIP support after mandatory path. Exit 0 successful ingestion or valid suppressed query; nonzero structurally failed ingestion/invalid query. No original input path printed. There is no `--host` option: the API has no login, so its address is fixed. Document tested commands in README, not just intended ones.
+`verify` is built, see api.md. Date shifting is optional. Use the [README commands](../README.md#quick-start-on-windows) for the complete workflow. Exit 0 successful ingestion or valid suppressed query; nonzero structurally failed ingestion/invalid query. No original input path printed. There is no `--host` option: the API has no login, so its address is fixed. Document tested commands in README, not just intended ones.

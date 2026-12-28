@@ -4,21 +4,57 @@
 
 You ask how many patients match a set of rules, such as a diagnosis, a drug and a lab result. Medsurance answers with a count. If fewer than 10 patients match, it says only that the count is hidden.
 
-It never shows a patient, a record or a file. The count is not yet checked by a second, separate method.
+It never shows a patient, a record or a file. The `verify` command checks the official question with a second, separate method. Other questions have no such check.
 
 ## Start
 
 ```powershell
-.\.venv\Scripts\python.exe -m medsurance query --workspace "D:\private\medsurance" --preset metformin-hba1c
-.\.venv\Scripts\python.exe -m medsurance serve --workspace "D:\private\medsurance" --port 8000
+$source = '..\coherent-clinical-data-csv'
+$workspace = '..\medsurance-workspace'
+.\.venv\Scripts\python.exe -m medsurance query --workspace $workspace --preset metformin-hba1c
+.\.venv\Scripts\python.exe -m medsurance serve --workspace $workspace --port 8000
 ```
 
 Use `http://127.0.0.1:8000`, not `http://localhost:8000`. The API listens only on `127.0.0.1`, which is this computer. Some programs try another address first for `localhost`. One Python request that did this took about 2 seconds longer. It has no login. The address is fixed, so there is no `--host` option.
 
+### Check the official answer
+
+```powershell
+.\.venv\Scripts\python.exe -m medsurance verify --source $source --workspace $workspace
+```
+
+This command needs the source files and the key, so it is for the person who loads the data. The API has no such address. It never prints a count.
+
+| Result | Meaning | Exit code |
+|---|---|---:|
+| `PASS` | Both methods found the same patients, and no rejected record leaves a doubt | 0 |
+| `REVIEW_REQUIRED` | Both methods found the same patients, but a rejected record could change the answer | 1 |
+| `FAIL` | The membership or release comparison failed. Investigate before using the answer | 1 |
+
+The command stops if the source files are not the files that made the dataset. Load an older dataset again before you check it.
+
+### Get a certificate
+
+```powershell
+.\.venv\Scripts\python.exe -m medsurance query --workspace $workspace --preset metformin-hba1c --certificate
+```
+
+This prints one line of JSON with the answer and the state of its check. A hidden answer has no `count` field.
+
+| `verification_status` | Meaning |
+|---|---|
+| `PASS`, `REVIEW_REQUIRED`, `FAIL` | The result of the last `verify` for this dataset |
+| `UNVERIFIED` | Nobody checked this dataset, or the question is not the official one |
+| `STALE` | The saved check is damaged or belongs to another dataset, rule version, date shift or source |
+
+The output holds hashes of the source files, so do not share it as it is. The API has no such address. The exit code is 0 for every status, so read the field.
+
+### Ask other questions
+
 The command line takes the same filters as the API:
 
 ```powershell
-.\.venv\Scripts\python.exe -m medsurance query --workspace "D:\private\medsurance" --medication metformin --minimum-age 18 --lab-code 4548-4 --lab-operator gt --lab-value 5.7 --lab-unit "%" --lab-timing after_first_medication
+.\.venv\Scripts\python.exe -m medsurance query --workspace $workspace --medication metformin --minimum-age 18 --lab-code 4548-4 --lab-operator gt --lab-value 5.7 --lab-unit "%" --lab-timing after_first_medication
 ```
 
 It ends with exit code 0 for a count or a hidden count. It ends with 1 for a refused query and 2 for a wrong option.

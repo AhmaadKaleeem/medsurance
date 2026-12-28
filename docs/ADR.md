@@ -170,4 +170,14 @@ Acceptance levels:
 
 Demo priority: wrong lab unit, impossible date, orphan record, isolating query, direct malicious API request; show sanitized rejection evidence and unchanged correct result. Mandatory gates before bonuses: one-command reusable folder ingestion, all four tables, complete audit, generic drug/unit normalization, private stable aliases, aggregate query endpoint, at least three bad-input tests, <10 suppression, submission docs and AI log. Optional date shift and certificate only if time allows; certificate evidence must not leak suppressed counts or membership. UI optional after core acceptance. Use a fresh same-layout derived fixture to prove no dataset-specific answer or patient IDs are embedded. Target 25 correctness + 25 privacy first; retain evidence for code, originality, demo scoring. 
 
+### ADR-07 refinement: what a verification means (28 December 2026)
+
+Level 5 is now the `verify` command. It fixes these points:
+
+- The result is `PASS`, `REVIEW_REQUIRED` or `FAIL`. Equal patients are not enough for `PASS`, because a rejected record could still change the answer.
+- The result belongs to one source, one dataset, one rule version and the official question. It says nothing about other filters.
+- Each load saves the SHA-256 of its source files in the private audit folder. `verify` refuses other files. Otherwise a person could edit the source to test who is in a hidden group.
+- `verify` is a command for the person who loads the data. The API does not offer it.
+- Loading does not run `verify`. A dataset can be active without this check, and `verify` must then run by hand.
+
 Core architecture frozen by owner. Implementation details and documented test conventions may be refined only when necessary, with evidence; major scope or architecture changes require owner approval. Mandatory correctness, privacy, API, audit and submission gates take precedence over date shifting, certificate, ZIP convenience and UI. Build from the companion implementation documents.
