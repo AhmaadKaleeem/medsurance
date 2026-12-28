@@ -21,6 +21,8 @@ from medsurance.queries.models import (
 )
 from medsurance.queries.service import count_cohort
 from medsurance.validation.checks import DataQuality
+from medsurance.verification.certificate import certificate_json
+from medsurance.verification.compare import verify
 
 QUALITY_MEANING: dict[DataQuality, str] = {
     "NO_REVIEW_FLAGS": "No rejected record was flagged for review.",
@@ -70,6 +72,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     query_parser.add_argument(
         "--preset", choices=[OFFICIAL_PRESET], help="the official research question"
     )
+    query_parser.add_argument(
+        "--certificate", action="store_true", help="print a JSON certificate"
+    )
     query_parser.add_argument("--diagnosis", help="SNOMED code, such as 44054006")
     query_parser.add_argument("--medication", help="ingredient, such as metformin")
     query_parser.add_argument(
@@ -82,6 +87,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     query_parser.add_argument("--lab-value", help="decimal number, such as 5.7")
     query_parser.add_argument("--lab-unit", help="unit of the lab test, such as %%")
     query_parser.add_argument("--lab-timing", help="any_date or after_first_medication")
+    verify_parser = commands.add_parser(
+        "verify", help="check the official answer with a second method"
+    )
+    verify_parser.add_argument(
+        "--source", type=Path, required=True, help="folder that the dataset came from"
+    )
+    verify_parser.add_argument(
+        "--workspace", type=Path, required=True, help="private folder of the dataset"
+    )
     serve_parser = commands.add_parser("serve", help="start the API on this computer")
     serve_parser.add_argument(
         "--workspace", type=Path, required=True, help="private folder of the dataset"
@@ -104,6 +118,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if arguments.command == "query":
             return run_query(arguments)
+        if arguments.command == "verify":
+            return run_verification(arguments.source, arguments.workspace)
         if arguments.command == "serve":
             return run_server(arguments.workspace, arguments.port)
         summary = ingest(
@@ -198,10 +214,17 @@ def run_query(arguments: argparse.Namespace) -> int:
         raise QueryError("PRESET_IS_FIXED")
     query = OFFICIAL_QUERY if arguments.preset else parse_query(given)
 
+    if arguments.certificate:
+        print(certificate_json(arguments.workspace, query))
+        return 0
+
     result = count_cohort(arguments.workspace, query)
     if result.status == "released":
         print(f"Patients who match: {result.count}")
-        print("This count has not been checked by a second method.")
+        print(
+            "This command did not check the count with a second method. "
+            "The verify command checks the official question."
+        )
     else:
         print("Fewer than 10 patients match, so the count is hidden.")
     print(f"Dataset: {result.snapshot_id}")
@@ -209,6 +232,31 @@ def run_query(arguments: argparse.Namespace) -> int:
         f"Data quality: {result.data_quality}. {QUALITY_MEANING[result.data_quality]}"
     )
     return 0
+
+
+def run_verification(source: Path, workspace: Path) -> int:
+    """Print if a second method finds the same patients. Never print how many."""
+    result = verify(source, workspace)
+    print(f"Verification: {result.status}")
+    if result.membership == "MATCH":
+        print(
+            "Patients: MATCH. The second method and the dataset agree on each patient."
+        )
+    else:
+        print("Patients: MISMATCH. The two methods do not agree on each patient.")
+    if result.status == "FAIL":
+        print("Do not use the official answer of this dataset.")
+    if result.status == "REVIEW_REQUIRED":
+        print("A rejected record could change the answer. Review the rejected records.")
+    print(
+        "Checked: the official question, on this dataset and these source files only."
+    )
+    print(f"Dataset: {result.snapshot_id}")
+    print(
+        f"Rules: {result.rule_version}. "
+        f"Dates shifted: {'yes' if result.dates_shifted else 'no'}."
+    )
+    return 0 if result.status == "PASS" else 1
 
 
 def run_server(workspace: Path, port: int) -> int:

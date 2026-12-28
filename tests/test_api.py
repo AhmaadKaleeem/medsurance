@@ -137,7 +137,7 @@ def test_official_question_is_the_same_everywhere(
     assert "Patients who match: 12\n" in preset
     assert f"Dataset: {dataset(workspace, '')['snapshot_id']}\n" in preset
     assert "Data quality: REVIEW_REQUIRED" in preset
-    assert "not been checked by a second method" in preset
+    assert "did not check the count with a second method" in preset
     assert main([*command, *FILTERS.split()]) == 0
     assert capsys.readouterr().out == preset
 

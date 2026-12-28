@@ -167,6 +167,10 @@ def ingest(
             (audit_folder / "ingestion.jsonl").write_text(
                 "".join(f"{json.dumps(entry)}\n" for entry in audit), encoding="utf-8"
             )
+            # The verification needs to know which files this dataset came from.
+            (audit_folder / "source.json").write_text(
+                json.dumps(digests), encoding="utf-8"
+            )
             publish(workspace, candidate, run_id)
     finally:
         delete_old(run_folder)
