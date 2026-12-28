@@ -36,6 +36,35 @@ QUALITY_MEANING: dict[DataQuality, str] = {
     "REVIEW_REQUIRED": "A rejected record could change this answer, "
     "or this older dataset did not save the check.",
 }
+# The load report shows the meaning first and the code after it, for the documents.
+REASON_MEANING = {
+    "EXACT_DUPLICATE": "repeats an earlier row exactly",
+    "MISSING_ID": "the patient ID is blank",
+    "MISSING_PATIENT": "the patient ID is blank",
+    "UNKNOWN_PATIENT": "the patient is not in the accepted patient list",
+    "MISSING_CODE": "the diagnosis, drug or lab test code is blank",
+    "INVALID_CODE": "the diagnosis or drug code has the wrong format",
+    "MISSING_DATE": "the required date is blank",
+    "INVALID_DATE": "a date is impossible or has the wrong format",
+    "INVALID_DEATH_DATE": "the death date is impossible or has the wrong format",
+    "NEGATIVE_DURATION": "the end is before the start",
+    "BEFORE_BIRTH": "the date is before the patient was born",
+    "AFTER_DEATH": "the date is after the patient died",
+    "DEATH_BEFORE_BIRTH": "the death date is before the birth date",
+    "IMPLAUSIBLE_AGE": "the patient would be too old, so the birth date is doubtful",
+    "UNMAPPED_DRUG": "the drug is not in the reviewed list",
+    "DRUG_CONFLICT": "the drug code and the drug name disagree",
+    "DRUG_MATCHED_BY_NAME": "the drug code is unknown, so the drug name was used",
+    "INVALID_TYPE": "the result is not marked as a number or as text",
+    "MISSING_VALUE": "the result is blank",
+    "INVALID_NUMBER": "the result should be a number, but it is not",
+    "UNKNOWN_LAB_CODE": "the lab test is not in the reviewed list",
+    "MISSING_UNIT": "the unit is blank",
+    "UNSUPPORTED_UNIT": "the unit is not the one used for this lab test",
+    "SUSPECTED_UNIT_MISMATCH": "the unit label looks wrong for this lab test",
+    "IMPLAUSIBLE_VALUE": "the result is outside the expected range",
+    "UNREVIEWED_TEXT": "the text result is not in the reviewed list",
+}
 
 
 class SafeParser(argparse.ArgumentParser):
@@ -175,9 +204,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{outcome.duplicates} duplicate(s) removed"
         )
         for reason, count in outcome.reasons.items():
-            print(f"  {reason}: {count}")
+            print(f"  {count}: {REASON_MEANING[reason]} ({reason})")
         for warning, count in outcome.warnings.items():
-            print(f"  {warning}: {count} (kept)")
+            print(f"  {count} kept: {REASON_MEANING[warning]} ({warning})")
         # A row that did not load could hold anything, so it needs a review too.
         needs_review = outcome.needs_review + rows.failed
         if needs_review:

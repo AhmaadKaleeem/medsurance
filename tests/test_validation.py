@@ -12,11 +12,16 @@ import duckdb
 import pytest
 from sources import write_source, write_table
 
-from medsurance.cli import main
+from medsurance.cli import REASON_MEANING, main
 from medsurance.ingestion.source import SOURCE_COLUMNS, IngestionError, read_header
 from medsurance.ingestion.staging import ingest, load_table
 from medsurance.validation.catalog import CATEGORIES
-from medsurance.validation.checks import Outcome, validate
+from medsurance.validation.checks import (
+    REJECT_RULES,
+    WARNING_RULES,
+    Outcome,
+    validate,
+)
 
 
 @pytest.fixture
@@ -613,11 +618,12 @@ def test_command_reports_each_rule_without_values(
     start = lines.index("medications.csv: 5 loaded, 0 failed")
     assert lines[start + 1 : start + 8] == [
         "  2 accepted, 2 rejected, 1 duplicate(s) removed",
-        "  EXACT_DUPLICATE: 1",
-        "  MISSING_DATE: 1",
-        "  UNKNOWN_PATIENT: 1",
-        "  UNMAPPED_DRUG: 1",
-        "  DRUG_MATCHED_BY_NAME: 1 (kept)",
+        "  1: repeats an earlier row exactly (EXACT_DUPLICATE)",
+        "  1: the required date is blank (MISSING_DATE)",
+        "  1: the patient is not in the accepted patient list (UNKNOWN_PATIENT)",
+        "  1: the drug is not in the reviewed list (UNMAPPED_DRUG)",
+        "  1 kept: the drug code is unknown, so the drug name was used "
+        "(DRUG_MATCHED_BY_NAME)",
         "  Review 2 record(s) that could change the research answer.",
     ]
     assert "Fakename" not in output
@@ -627,6 +633,17 @@ def test_command_reports_each_rule_without_values(
         output,
         re.MULTILINE,
     )
+
+
+def test_each_rule_has_a_plain_meaning() -> None:
+    """A rule without a meaning would stop the report after a good load."""
+    rules = {
+        code
+        for group in (REJECT_RULES, WARNING_RULES)
+        for table_rules in group.values()
+        for code in table_rules
+    }
+    assert set(REASON_MEANING) == rules | {"EXACT_DUPLICATE"}
 
 
 @pytest.mark.parametrize("space", [" ", "\t", "\u00a0"])

@@ -14,7 +14,7 @@ A wrong count looks the same as a right one. One bad unit, one repeated row or o
 | Rows with a recorded outcome | All of them. 1,847,174 accepted, 42,609 rejected, 1,249 repeated rows removed |
 | Load, check, protect and publish | 37.0 s mean of 3 runs |
 | Official question over HTTP | 72 ms mean, 91 ms at the 95th percentile, 50 requests |
-| Automated tests | 469 passed |
+| Automated tests | 470 passed |
 
 One laptop produced the times. See [benchmarks](#benchmarks).
 
@@ -245,7 +245,7 @@ I ran each measurement alone on one laptop with an Intel i7-1165G7, 16 GB and Wi
 & $python -m pytest -q
 ```
 
-The 469 tests use made-up patients only.
+The 470 tests use made-up patients only.
 
 | Area | What the tests try |
 |---|---|
