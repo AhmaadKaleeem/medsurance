@@ -85,7 +85,10 @@ This makes `..\coherent-clinical-data-csv` with the four files inside. If your f
 The first command runs the whole pipeline on any folder with the same layout. The last two print this output.
 
 ```text
-Patients who match: 66
+Question: How many patients have type 2 diabetes, first took metformin at age 18
+or older, and on a later day had an HbA1c (blood sugar) result above 5.7%?
+
+Answer: 66 patients
 ...
 Verification: PASS
 Patients: MATCH. The second method and the dataset agree on each patient.

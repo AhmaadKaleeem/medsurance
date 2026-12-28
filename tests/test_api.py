@@ -134,10 +134,12 @@ def test_official_question_is_the_same_everywhere(
     command = ["query", "--workspace", str(workspace)]
     assert main([*command, "--preset", "metformin-hba1c"]) == 0
     preset = capsys.readouterr().out
-    assert "Patients who match: 12\n" in preset
+    assert "type 2 diabetes" in preset
+    assert "on a later day" in preset
+    assert "Answer: 12 patients\n" in preset
     assert f"Dataset: {dataset(workspace, '')['snapshot_id']}\n" in preset
-    assert "Data quality: REVIEW_REQUIRED" in preset
-    assert "did not check the count with a second method" in preset
+    assert "A rejected record could change this answer" in preset
+    assert "Double-checked: Not by this command." in preset
     assert main([*command, *FILTERS.split()]) == 0
     assert capsys.readouterr().out == preset
 
@@ -175,9 +177,12 @@ def test_each_option_changes_the_count(
     assert main(["query", "--workspace", str(workspace), *options]) == 0
     output = capsys.readouterr().out
     if expected is None:
-        assert "Fewer than 10 patients match" in output
+        assert "Answer: hidden, because fewer than 10 patients match.\n" in output
     else:
-        assert f"Patients who match: {expected}\n" in output
+        assert f"Answer: {expected} patients\n" in output
+    # Each case changes the official question, so its checks do not cover the answer.
+    assert "type 2 diabetes" not in output
+    assert "The check covers only the official question." in output
 
 
 def test_small_count_is_the_same_everywhere(
@@ -191,13 +196,20 @@ def test_small_count_is_the_same_everywhere(
         nobody = call(port, QUERY, '{"diagnosis_code": "1"}')
     assert nine == nobody == hidden(tmp_path / "work", "NO_REVIEW_FLAGS")
     assert main([*command, "--preset", "metformin-hba1c"]) == 0
+    official_text = capsys.readouterr().out
+    assert "Answer: hidden, because fewer than 10 patients match.\n" in official_text
+    assert (
+        "No rejected record was found that could change this answer." in official_text
+    )
+    assert main([*command, "--diagnosis", "44054006"]) == 0
     nine_text = capsys.readouterr()
     assert main([*command, "--diagnosis", "1"]) == 0
     assert capsys.readouterr() == nine_text
-    assert "Fewer than 10 patients match" in nine_text.out
+    assert "Answer: hidden, because fewer than 10 patients match.\n" in nine_text.out
     # The dataset ID is random, so it can hold a 9 that says nothing about patients.
     snapshot_id = dataset(tmp_path / "work", "")["snapshot_id"]
-    assert "9" not in nine_text.out.replace(snapshot_id, "") + nine_text.err
+    shown = official_text + nine_text.out + nine_text.err
+    assert "9" not in shown.replace(snapshot_id, "")
 
 
 @pytest.mark.parametrize("form", ["%s", '"%s"'], ids=["number", "string"])

@@ -69,7 +69,7 @@ Automated tests exist for ING-01 to ING-17, Q-01 to Q-27, P-01, P-02, P-04 to P-
 | Q-19 | Empty start date or age in a published medication | The schema refuses it |
 | Q-20 | Each command line option changed or removed | The count changes as worked out by hand |
 | Q-21 | Repeated JSON field, also inside `lab`; age such as `1_8` | Safe error |
-| Q-22 | Rejected HbA1c, metformin or diabetes record; unreadable record | `REVIEW_REQUIRED` in every answer, without a number |
+| Q-22 | Rejected HbA1c, metformin or diabetes record; unreadable record | `REVIEW_REQUIRED` in every API answer, without a number |
 | Q-22b | Rejected record with a damaged or unreviewed code | Flags; the code is not corrected |
 | Q-22c | Rejected record of another disease, another reviewed lab test or an electrocardiogram | Does not flag |
 | Q-22d | Accepted diagnosis with a whole code that no list has | Accepted, no flag |

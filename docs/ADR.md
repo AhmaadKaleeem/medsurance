@@ -150,7 +150,7 @@ Use small reviewed parameterized DuckDB SQL templates/CTEs with EXISTS or distin
 Ahmad approved this after a review of Stage 4. The architecture does not change.
 
 - **Dataset ID.** Each answer has the `snapshot_id` of its dataset. This is the random name that publication already uses.
-- **Data quality.** Each answer has `REVIEW_REQUIRED` or `NO_REVIEW_FLAGS`. The state is one value for the whole dataset, never a number of records. It uses the review rule of ADR-04, so it is about the official question.
+- **Data quality.** Each API answer has `REVIEW_REQUIRED` or `NO_REVIEW_FLAGS`. The `query` command shows the state as a sentence, and only for the official question. The state is one value for the whole dataset, never a number of records. It uses the review rule of ADR-04, so it is about the official question.
 - **One read.** The ID, the state and the count come from one locked connection.
 - **Older datasets.** A dataset without the state gives `REVIEW_REQUIRED`. Unknown must not look clean. It is not migrated.
 - **Strict input.** A repeated JSON field is refused.

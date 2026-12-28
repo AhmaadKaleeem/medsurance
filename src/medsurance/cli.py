@@ -27,9 +27,13 @@ from medsurance.validation.checks import DataQuality
 from medsurance.verification.certificate import certificate_json
 from medsurance.verification.compare import verify
 
+OFFICIAL_QUESTION = (
+    "How many patients have type 2 diabetes, first took metformin at age 18\n"
+    "or older, and on a later day had an HbA1c (blood sugar) result above 5.7%?"
+)
 QUALITY_MEANING: dict[DataQuality, str] = {
-    "NO_REVIEW_FLAGS": "No rejected record was flagged for review.",
-    "REVIEW_REQUIRED": "A rejected record could change the official answer, "
+    "NO_REVIEW_FLAGS": "No rejected record was found that could change this answer.",
+    "REVIEW_REQUIRED": "A rejected record could change this answer, "
     "or this older dataset did not save the check.",
 }
 
@@ -228,7 +232,7 @@ def whole_number(text: str) -> int:
 
 
 def run_query(arguments: argparse.Namespace) -> int:
-    """Print the count of a cohort, or say that it is hidden."""
+    """Print the question and its count in plain words, or say that it is hidden."""
     lab = {
         "code": arguments.lab_code,
         "operator": arguments.lab_operator,
@@ -252,18 +256,26 @@ def run_query(arguments: argparse.Namespace) -> int:
         return 0
 
     result = count_cohort(arguments.workspace, query)
-    if result.status == "released":
-        print(f"Patients who match: {result.count}")
-        print(
-            "This command did not check the count with a second method. "
-            "The verify command checks the official question."
-        )
+    # The saved data check and the verify command cover only the official question.
+    if query == OFFICIAL_QUERY:
+        question = OFFICIAL_QUESTION
+        problems = QUALITY_MEANING[result.data_quality]
+        checked = "Not by this command. Run verify to use a second method."
     else:
-        print("Fewer than 10 patients match, so the count is hidden.")
+        question = "How many patients match your own filters?"
+        problems = (
+            "Not known. The check covers only the official question.\n"
+            "Rejected records could change this answer."
+        )
+        checked = "No. The verify command checks only the official question."
+    print(f"Question: {question}\n")
+    if result.status == "released":
+        print(f"Answer: {result.count} patients\n")
+    else:
+        print("Answer: hidden, because fewer than 10 patients match.\n")
+    print(f"Problems found: {problems}")
+    print(f"Double-checked: {checked}")
     print(f"Dataset: {result.snapshot_id}")
-    print(
-        f"Data quality: {result.data_quality}. {QUALITY_MEANING[result.data_quality]}"
-    )
     return 0
 
 
